@@ -1,339 +1,1023 @@
 #include <pspkernel.h>
 #include <pspdisplay.h>
-#include <pspdebug.h>
 #include <pspctrl.h>
 #include <pspgu.h>
-#include <pspgum.h>
-#include <malloc.h>
+#include <pspaudio.h>
+#include <psppower.h>
+#include <pspiofilemgr.h>
+#include <stddef.h>
 #include <math.h>
-#include <string.h>
 #include <stdio.h>
-PSP_MODULE_INFO("APERTURE_LITE", 0, 1, 0);
-PSP_MAIN_THREAD_ATTR(THREAD_ATTR_USER | THREAD_ATTR_VFPU);
-PSP_HEAP_SIZE_KB(20480);
-#define DT (1.0f/60.0f)
-#define PI 3.14159265f
-enum {BLACK,WHITE,GRATE,FIELD,LIFT};
-typedef struct {float u,v;uint32_t color;float x,y,z;} Vertex;
-typedef struct {uint32_t color;float x,y,z;} V2;
-typedef struct {char t;float v[6];int ch;} Obj;
-typedef struct {float w,h,d,p0,p1,spawn[3],door[3],fix[3];int face,mask;const Obj*o;} LevelDef;
-typedef struct {float a[3],b[3];int t;} Box;
-typedef struct {float p[3],v[3],r,h;int g;float cool;} Body;
-typedef struct {int on;float p[3],n[3],u[3],r[3];} Portal;
-#define K(a,b,c,d,e,f) {'K',{a,b,c,d,e,f},0}
-#define W(a,b,c,d,e,f) {'W',{a,b,c,d,e,f},0}
-#define G(a,b,c,d,e,f) {'G',{a,b,c,d,e,f},0}
-#define F(a,b,c,d,e,f) {'F',{a,b,c,d,e,f},0}
-#define C(x,y,z) {'C',{x,y,z},0}
-#define B(x,y,z,ch,hold) {'B',{x,y,z,hold},ch}
-#define L(a,b,c,d,e,f,ch) {'L',{a,b,c,d,e,f},ch}
-#define P(x,y,z,k) {'P',{x,y,z},k}
-#define END {0,{0},0}
-static const Obj o1[]={K(3,0,6,10,4,6.4f),C(5,0,5),B(8,0,3,0,0),END};
-static const Obj o2[]={P(6,0,3,1),W(0,0,2,.1f,3,4),END};
-static const Obj o3[]={G(0,0,6.9f,12,5,7.1f),W(0,0,2,.1f,3,4),B(4,0,11,0,0),C(3,0,3),END};
-static const Obj o4[]={K(0,0,8,12,3.5f,12),L(2,0,7,2,3.5f,7,-1),W(0,3.5f,8.5f,.1f,6.5f,10.5f),C(9,0,3),B(6,3.5f,10,0,0),END};
-static const Obj o5[]={K(9,0,9,14,2.5f,14),L(8,0,11,8,2.5f,11,0),B(3,0,11,0,6),B(11,2.5f,11,1,0),C(5,0,4),C(8,0,4),W(1,0,0,3,3,.1f),END};
-static const Obj o6[]={K(0,0,10,12,2,14),L(10.5f,0,2,10.5f,7.5f,2,-1),W(5,-.1f,2,7,.01f,4),END};
-static const Obj o7[]={P(7,0,2,2),G(4.6f,0,4,4.8f,7,14),G(9.2f,0,4,9.4f,7,14),G(4.8f,0,4,14,7,4.2f),W(0,0,9,.1f,3,11),W(6,0,13.9f,8,3,14),W(13.9f,0,9,14,3,11),C(7,0,11),B(12,0,8,0,0),END};
-static const Obj o8[]={W(0,-.5f,0,2,0,10),K(4,-.5f,0,6,0,10),W(8,-.5f,0,10,0,10),K(13,0,0,16,3,4),K(13,0,6,16,3,10),L(7,0,5,7,3,5,0),W(6,2,0,8,5,.1f),W(6,2,9.9f,8,5,10),W(15.9f,3,4,16,6,6),B(2,0,8,0,0),C(14,3,2),END};
-static const Obj o9[]={K(0,0,10,14,5.5f,14),L(7,0,9,7,5.5f,9,0),B(3,0,3,0,4.5f),B(11,5.5f,12,1,0),C(9,0,3),W(9,-.1f,4,11,.01f,6),W(0,0,6,.1f,3,8),W(13.9f,5.5f,11,14,8,13),END};
-static const Obj o10[]={K(0,3.8f,8,12,4,12),K(0,7.8f,8,12,8,12),W(5,-.1f,3,7,.01f,5),W(5,11.9f,3,7,12,5),W(5,8,0,7,11,.1f),K(4,9.2f,10,8,9.5f,12),END};
-static const Obj o11[]={K(0,0,0,5,7,5),K(11,0,0,16,7,5),K(0,0,11,5,7,16),K(11,0,11,16,7,16),F(4.9f,0,5,5.1f,7,11),F(10.9f,0,5,11.1f,7,11),C(2,0,8),C(14,0,8),B(6.5f,0,13,0,0),B(9.5f,0,13,1,0),W(0,0,7,.1f,3,9),W(15.9f,0,7,16,3,9),W(7,0,0,9,3,.1f),END};
-static const Obj o12[]={K(5,-4,9,7,4,11),W(5,1,8.9f,7,4,9),W(5,1,11,7,4,11.1f),W(9,-.1f,1,11,.01f,3),W(5,4,0,7,8,.1f),W(5,5,17.9f,7,9,18),B(4,0,17,0,5),END};
-static const Obj o13[]={L(7,0,4,7,0,10,-1),K(10,-4,6,12,0,8),B(11,0,7,0,0),C(3,0,1.5f),W(6,8.9f,6,8,9,8),W(2,-.1f,.5f,4,.01f,2.5f),END};
-static const Obj o14[]={K(7.8f,0,0,8.2f,3,16),K(7.8f,4.5f,0,8.2f,8,16),K(7.8f,3,0,8.2f,4.5f,7),K(7.8f,3,9,8.2f,4.5f,16),W(0,0,7,.1f,3,9),W(15.9f,0,7,16,3,9),C(3,0,5),B(3,0,11,1,0),L(12,0,10,12,3.5f,10,1),B(12,0,4,0,0),K(10,0,12,14,3.5f,16),END};
-static const Obj o15[]={K(0,0,5,14,3.5f,16),K(0,3.5f,9,14,7.5f,16),K(4,7.5f,13,10,9.2f,16),W(0,0,1,.1f,3,3),W(13.9f,3.5f,6,14,6.5f,8),W(0,7.5f,10,.1f,10.5f,12),B(3,7.5f,11,0,0),C(3,0,2),END};
-static const Obj o16[]={L(5,0,6,5,0,12,0),L(9,0,8,9,0,13,1),B(3,0,2,0,6),B(11,0,2,1,6),B(5,0,16,0,0),B(9,0,16,1,0),C(3,0,4),W(11,2.8f,0,14,3,4),G(10.8f,3,0,11,9,4),G(11,3,4,14,9,4.2f),C(12.5f,3,2),W(13.9f,0,15,14,3,17),W(0,0,1,.1f,3,3),W(6,3,17.9f,8,7,18),END};
-static const Obj o17[]={K(5,0,5,11,4,5.3f),K(5,0,10.7f,11,4,11),K(5,0,5.3f,5.3f,4,10.7f),K(10.7f,0,5.3f,11,4,10.7f),W(10.6f,0,7,10.7f,2.5f,9),L(2,0,2,2,5.5f,2,0),B(14,0,14,0,5),C(12,0,12),W(0,0,13,.1f,3,15),END};
-static const Obj o18[]={W(6,-4.1f,5,8,-4,7),K(4,-4,9,10,4,11),W(6,4,9,8,4.1f,11),W(5,6,19.9f,9,11,20),K(0,-4,16,14,7.5f,20),W(0,0,1,.1f,3,3),W(13.9f,8,13,14,11,15),END};
-static const Obj o19[]={B(4,0,4,0,0),B(12,0,4,1,0),B(14,0,8,2,2.5f),C(6,0,2),C(10,0,2),W(9,0,15.9f,11,3,16),W(15.9f,0,7,16,3,9),W(0,0,7,.1f,3,9),END};
-static const Obj o20[]={K(0,0,0,3,5.5f,3),L(4,0,2,4,5.5f,2,-1),L(10,0,7,10,0,13,0),B(2,0,4,0,6),B(18,0,4,1,0),C(7,0,3),C(1.5f,5.5f,1.5f),F(0,0,9.9f,20,12,10.1f),W(15,-4.1f,9,17,-4,11),W(19.9f,9,16,20,12,19),W(0,0,4,.1f,3,6),K(8,0,17,18,8.5f,20),END};
-static const LevelDef levels[20]={
-{10,4,10,0,0,{2,0,2},{8,0,9},{0},0,1,o1},
-{12,5,12,5,9,{2,0,2},{6,0,11},{6,1.5f,11.9f},3,0,o2},
-{12,5,14,0,0,{6,0,2},{10,0,6},{11.9f,1.2f,10},1,1,o3},
-{12,7,12,0,0,{6,0,2},{2,3.5f,11},{10,5,11.9f},3,1,o4},
-{14,6,14,0,0,{7,0,2},{7,0,13},{13.9f,4,9},1,3,o5},
-{12,9,14,5,10,{6,0,1},{6,2,13},{6,6.5f,.1f},2,0,o6},
-{14,7,14,0,0,{7,0,.8f},{12,0,13},{0},0,1,o7},
-{16,6,10,0,10,{1,0,2},{14,3,8},{0},0,1,o8},
-{14,8,14,0,0,{6,0,2},{4,5.5f,13},{0},0,2,o9},
-{12,12,12,0,0,{2,0,2},{6,9.5f,11},{0},0,0,o10},
-{16,7,16,0,0,{8,0,2},{8,0,15},{0},0,3,o11},
-{12,10,18,4,16,{6,0,1},{8,0,17},{0},0,1,o12},
-{14,9,14,3,11,{7,0,1},{7,0,13},{0},0,1,o13},
-{16,8,16,0,0,{4,0,2},{4,0,15},{0},0,1,o14},
-{14,12,16,0,0,{7,0,2},{7,9.2f,14.5f},{0},0,1,o15},
-{14,9,18,5,14,{7,0,2},{7,0,17},{0},0,3,o16},
-{16,8,16,0,0,{8,0,2},{7,0,8},{0},0,0,o17},
-{14,12,20,4,16,{2,0,2},{7,7.5f,18},{0},0,0,o18},
-{16,10,16,0,0,{8,0,2},{8,0,15},{0},0,7,o19},
-{20,12,20,6,14,{6,0,2},{10,8.5f,18.5f},{0},0,3,o20}};
-static unsigned int __attribute__((aligned(16))) list[131072];
-static uint32_t __attribute__((aligned(16))) tex[5][32*32];
-static Box box[64];static int nbox,lvl,gun,held=-1,ncube,unlocked;
-static const LevelDef*ld;
-static Body pl,cube[4];static float home[4][3];
-static Portal portal[2];
-static int lbox[64];static float lt[64],tmr[3],yaw,pitch,now,spark,sparkp[3];static int act[3],pressed[64],picked;
-static float dot(const float*a,const float*b){return a[0]*b[0]+a[1]*b[1]+a[2]*b[2];}
-static void cross(const float*a,const float*b,float*o){o[0]=a[1]*b[2]-a[2]*b[1];o[1]=a[2]*b[0]-a[0]*b[2];o[2]=a[0]*b[1]-a[1]*b[0];}
-static float clampf(float v,float a,float b){return v<a?a:v>b?b:v;}
-static int exit_cb(int a,int b,void*c){sceKernelExitGame();return 0;}
-static int cb_thread(SceSize s,void*a){sceKernelRegisterExitCallback(sceKernelCreateCallback("exit",exit_cb,NULL));sceKernelSleepThreadCB();return 0;}
-static void make_textures(void){
-for(int y=0;y<32;y++)for(int x=0;x<32;x++){
-int edge=x<1||y<1||x>30||y>30,rim=x<4||y<4||x>27||y>27;
-tex[0][y*32+x]=edge?0xFF909090:0xFFE8E8E8;
-tex[1][y*32+x]=edge?0xFF202020:((x+y)&15)<3?0xFF505048:0xFF383430;
-tex[2][y*32+x]=rim?(x<16?0xFF1080FF:0xFFFF9020):((x-16)*(x-16)+(y-16)*(y-16)<30?0xFF606060:0xFFB0B0B0);
-tex[3][y*32+x]=rim?0xFFB0B0B0:0xFFFFFFFF;
-tex[4][y*32+x]=rim?(((x+y)>>2)&1?0xFF10D0F0:0xFF101010):0xFF808080;}
-sceKernelDcacheWritebackAll();}
-static void add_box(float a,float b,float c,float d,float e,float f,int t){if(nbox<64)box[nbox++]=(Box){{a,b,c},{d,e,f},t};}
-static void set_portal(int i,const float*p,const float*n,const float*u){Portal*q=&portal[i];q->on=1;memcpy(q->p,p,12);memcpy(q->n,n,12);memcpy(q->u,u,12);cross(u,n,q->r);}
-static void load(int n){
-lvl=n;ld=&levels[n];nbox=ncube=picked=0;held=-1;now=spark=0;
-memset(portal,0,sizeof portal);memset(tmr,0,sizeof tmr);memset(lt,0,sizeof lt);memset(pressed,0,sizeof pressed);
-gun=n>=7?3:n>=2?1:0;
-if(n>unlocked)unlocked=n;
-float w=ld->w,h=ld->h,d=ld->d;
-if(ld->p1>ld->p0){
-if(ld->p0>0)add_box(0,-4,0,w,0,ld->p0,BLACK);
-if(ld->p1<d)add_box(0,-4,ld->p1,w,0,d,BLACK);
-}else add_box(0,-4,0,w,0,d,BLACK);
-add_box(0,h,0,w,h+.5f,d,BLACK);
-add_box(-.5f,-6,0,0,h,d,BLACK);add_box(w,-6,0,w+.5f,h,d,BLACK);
-add_box(0,-6,-.5f,w,h,0,BLACK);add_box(0,-6,d,w,h,d+.5f,BLACK);
-for(int i=0;ld->o[i].t;i++){const Obj*o=&ld->o[i];const float*v=o->v;
-if(strchr("KWGF",o->t))add_box(v[0],v[1],v[2],v[3],v[4],v[5],o->t=='K'?BLACK:o->t=='W'?WHITE:o->t=='G'?GRATE:FIELD);
-if(o->t=='L'){lbox[i]=nbox;add_box(v[0]-1,v[1]-.1f,v[2]-1,v[0]+1,v[1]+.1f,v[2]+1,LIFT);}
-if(o->t=='C'){memcpy(home[ncube],v,12);cube[ncube]=(Body){{v[0],v[1],v[2]},{0},.35f,.7f,0,0};ncube++;}}
-pl=(Body){{ld->spawn[0],ld->spawn[1],ld->spawn[2]},{0},.3f,1.7f,0,0};
-yaw=pitch=0;
-if(n>=1&&n<=5){static const float nn[4][3]={{1,0,0},{-1,0,0},{0,0,1},{0,0,-1}},up[3]={0,1,0};set_portal(1,ld->fix,nn[ld->face],up);}}
-static int overlap(const Body*b,const float*lo,const float*hi){return b->p[0]+b->r>lo[0]&&b->p[0]-b->r<hi[0]&&b->p[1]+b->h>lo[1]&&b->p[1]<hi[1]&&b->p[2]+b->r>lo[2]&&b->p[2]-b->r<hi[2];}
-static void resolve(Body*b,int ax,float d,const float*lo,const float*hi){
-if(!overlap(b,lo,hi))return;
-if(ax!=1&&b->g&&hi[1]-b->p[1]<.25f){b->p[1]=hi[1];return;}
-float emin=ax==1?0:b->r,emax=ax==1?b->h:b->r;
-b->p[ax]=d>0?lo[ax]-emax-.001f:hi[ax]+emin+.001f;
-if(ax==1&&d<0)b->g=1;
-b->v[ax]=0;}
-static void move_axis(Body*b,int ax,float d){
-if(d==0)return;
-b->p[ax]+=d;
-for(int i=0;i<nbox;i++)if(box[i].t!=FIELD)resolve(b,ax,d,box[i].a,box[i].b);
-for(int i=0;i<ncube;i++)if(&cube[i]!=b&&i!=held){Body*c=&cube[i];float lo[3]={c->p[0]-c->r,c->p[1],c->p[2]-c->r},hi[3]={c->p[0]+c->r,c->p[1]+c->h,c->p[2]+c->r};resolve(b,ax,d,lo,hi);}}
-static void xform(const Portal*in,const Portal*out,float*v){
-float a=dot(v,in->r),b=dot(v,in->u),c=dot(v,in->n);
-for(int k=0;k<3;k++)v[k]=-a*out->r[k]+b*out->u[k]-c*out->n[k];}
-static int teleport(Body*b){
-if(b->cool>0||!portal[0].on||!portal[1].on)return 0;
-for(int i=0;i<2;i++){Portal*in=&portal[i],*out=&portal[!i];
-float c[3]={b->p[0]-in->p[0],b->p[1]+b->h/2-in->p[1],b->p[2]-in->p[2]};
-float ext=fabsf(in->n[1])>.5f?b->h/2:b->r,d=dot(c,in->n),vn=dot(b->v,in->n);
-if(vn<-.1f&&d>-.5f&&d+vn*DT<ext+.05f&&fabsf(dot(c,in->r))<.6f&&fabsf(dot(c,in->u))<1.0f){
-float sp=sqrtf(dot(b->v,b->v));
-xform(in,out,b->v);
-if(in->n[1]>.5f){float m=sp>6?sp:6;for(int k=0;k<3;k++)b->v[k]=out->n[k]*m;}
-float e=fabsf(out->n[1])>.5f?b->h/2:b->r;
-for(int k=0;k<3;k++)b->p[k]=out->p[k]+out->n[k]*(e+.1f);
-b->p[1]-=b->h/2;b->cool=.15f;b->g=0;
-if(b==&pl){float f[3]={sinf(yaw)*cosf(pitch),sinf(pitch),cosf(yaw)*cosf(pitch)};xform(in,out,f);
-if(f[0]*f[0]+f[2]*f[2]>.05f)yaw=atan2f(f[0],f[2]);else if(fabsf(out->n[1])<.5f)yaw=atan2f(out->n[0],out->n[2]);
-pitch=clampf(asinf(clampf(f[1],-1,1)),-1.396f,1.396f);}
-return 1;}}
-return 0;}
-static void physics(Body*b){
-b->cool-=DT;
-b->v[1]=clampf(b->v[1]-14*DT,-20,20);
-teleport(b);
-b->g=0;
-for(int s=0;s<2;s++){move_axis(b,1,b->v[1]*DT/2);move_axis(b,0,b->v[0]*DT/2);move_axis(b,2,b->v[2]*DT/2);}}
-static int raycast(const float*o,const float*d,float*best,int*axis){
-int hit=-1;*best=100;
-for(int i=0;i<nbox;i++){if(box[i].t==GRATE||box[i].t==FIELD)continue;
-float t0=-1e9f,t1=1e9f;int ax=0,ok=1;
-for(int a=0;a<3;a++){
-if(fabsf(d[a])<1e-6f){if(o[a]<box[i].a[a]||o[a]>box[i].b[a])ok=0;continue;}
-float n=(box[i].a[a]-o[a])/d[a],f=(box[i].b[a]-o[a])/d[a];
-if(n>f){float t=n;n=f;f=t;}
-if(n>t0){t0=n;ax=a;}
-if(f<t1)t1=f;}
-if(ok&&t0<=t1&&t0>0&&t0<*best){*best=t0;hit=i;*axis=ax;}}
-return hit;}
-static void shoot(int c,const float*eye,const float*f){
-float t,h[3],n[3]={0},u[3]={0,1,0},r[3],p[3];int ax;
-int i=raycast(eye,f,&t,&ax);
-if(i<0)return;
-for(int k=0;k<3;k++)h[k]=eye[k]+f[k]*t;
-n[ax]=f[ax]>0?-1:1;
-if(ax==1){u[1]=0;if(fabsf(f[0])>fabsf(f[2]))u[0]=f[0]>0?1:-1;else u[2]=f[2]>0?1:-1;}
-cross(u,n,r);
-if(box[i].t!=WHITE)goto fail;
-for(int k=0;k<3;k++){
-if(k==ax){p[k]=h[k]+n[k]*.02f;continue;}
-float half=fabsf(u[k])>.5f?1.0f:.6f;
-if(box[i].b[k]-box[i].a[k]<2*half-.01f)goto fail;
-p[k]=clampf(h[k],box[i].a[k]+half,box[i].b[k]-half);}
-if(portal[!c].on){float q[3]={p[0]-portal[!c].p[0],p[1]-portal[!c].p[1],p[2]-portal[!c].p[2]};if(dot(q,q)<1.4f&&dot(n,portal[!c].n)>.5f)goto fail;}
-set_portal(c,p,n,u);return;
-fail:spark=.25f;for(int k=0;k<3;k++)sparkp[k]=h[k]+n[k]*.05f;}
-static int game_step(const SceCtrlData*pad,unsigned press){
-now+=DT;spark-=DT;
-if(pad->Buttons&PSP_CTRL_LEFT)yaw+=2.4f*DT;
-if(pad->Buttons&PSP_CTRL_RIGHT)yaw-=2.4f*DT;
-if(pad->Buttons&PSP_CTRL_UP)pitch+=1.8f*DT;
-if(pad->Buttons&PSP_CTRL_DOWN)pitch-=1.8f*DT;
-pitch=clampf(pitch,-1.396f,1.396f);
-int btn[64]={0};act[0]=act[1]=act[2]=0;
-for(int i=0;ld->o[i].t;i++){const Obj*o=&ld->o[i];if(o->t!='B')continue;
-for(int j=-1;j<ncube;j++){Body*b=j<0?&pl:&cube[j];if(j>=0&&j==held)continue;
-if(fabsf(b->p[0]-o->v[0])<.65f&&fabsf(b->p[2]-o->v[2])<.65f&&fabsf(b->p[1]-o->v[1])<.3f)btn[i]=1;}
-pressed[i]=btn[i];}
-float hold[3]={0};
-for(int i=0;ld->o[i].t;i++){const Obj*o=&ld->o[i];if(o->t!='B')continue;if(btn[i]){act[o->ch]=1;hold[o->ch]=o->v[3];if(o->v[3]>0)tmr[o->ch]=o->v[3];}}
-for(int c=0;c<3;c++){if(!act[c])tmr[c]-=DT;if(tmr[c]>0)act[c]=1;}
-for(int i=0;ld->o[i].t;i++){const Obj*o=&ld->o[i];if(o->t!='L')continue;
-if(o->ch<0){float s=fmodf(now*.3f,2);lt[i]=s>1?2-s:s;}else lt[i]=clampf(lt[i]+(act[o->ch]?DT:-DT)*.4f,0,1);
-Box*b=&box[lbox[i]];float c[3],dl[3];
-for(int k=0;k<3;k++){c[k]=o->v[k]+(o->v[k+3]-o->v[k])*lt[i];dl[k]=c[k]-(b->a[k]+b->b[k])/2;}
-for(int j=-1;j<ncube;j++){Body*q=j<0?&pl:&cube[j];
-if(q->p[0]+q->r>b->a[0]&&q->p[0]-q->r<b->b[0]&&q->p[2]+q->r>b->a[2]&&q->p[2]-q->r<b->b[2]&&fabsf(q->p[1]-b->b[1])<.12f)for(int k=0;k<3;k++)q->p[k]+=dl[k];}
-for(int k=0;k<3;k++){b->a[k]+=dl[k];b->b[k]+=dl[k];}}
-float mx=pad->Lx-128,my=pad->Ly-128;
-mx=fabsf(mx)>24?mx/128:0;my=fabsf(my)>24?my/128:0;
-float wx=-sinf(yaw)*my-cosf(yaw)*mx,wz=-cosf(yaw)*my+sinf(yaw)*mx;
-if(pl.g){pl.v[0]=wx*4.5f;pl.v[2]=wz*4.5f;if(press&PSP_CTRL_CROSS)pl.v[1]=5.7f;}
-else if(mx||my){pl.v[0]+=(wx*4.5f-pl.v[0])*DT;pl.v[2]+=(wz*4.5f-pl.v[2])*DT;}
-physics(&pl);
-float eye[3]={pl.p[0],pl.p[1]+1.6f,pl.p[2]},f[3]={sinf(yaw)*cosf(pitch),sinf(pitch),cosf(yaw)*cosf(pitch)};
-if(press&PSP_CTRL_SQUARE){
-if(held>=0)held=-1;else for(int i=0;i<ncube;i++){float q[3]={cube[i].p[0]-eye[0],cube[i].p[1]+.35f-eye[1],cube[i].p[2]-eye[2]},l=sqrtf(dot(q,q));if(l<2.6f&&dot(q,f)>l*.6f){held=i;break;}}}
-for(int i=0;i<ncube;i++){Body*c=&cube[i];
-if(i==held){float g[3]={eye[0]+f[0]*1.3f,eye[1]+f[1]*1.3f-.35f,eye[2]+f[2]*1.3f};
-float dx=g[0]-c->p[0],dy=g[1]-c->p[1],dz=g[2]-c->p[2];
-if(dx*dx+dy*dy+dz*dz>9){memcpy(c->p,pl.p,12);c->p[1]+=.8f;}
-c->g=0;move_axis(c,0,clampf(dx,-.3f,.3f));move_axis(c,1,clampf(dy,-.3f,.3f));move_axis(c,2,clampf(dz,-.3f,.3f));
-memset(c->v,0,12);}
-else{if(c->g){c->v[0]*=.8f;c->v[2]*=.8f;}physics(c);}
-if(c->p[1]<-5.5f){memcpy(c->p,home[i],12);memset(c->v,0,12);held=held==i?-1:held;}}
-if(pl.p[1]<-5.5f){memcpy(pl.p,ld->spawn,12);memset(pl.v,0,12);held=-1;}
-for(int i=0;i<nbox;i++)if(box[i].t==FIELD&&overlap(&pl,box[i].a,box[i].b)){portal[0].on=0;if(lvl>=6)portal[1].on=0;}
-for(int i=0;ld->o[i].t;i++){const Obj*o=&ld->o[i];if(o->t=='P'&&!picked&&fabsf(pl.p[0]-o->v[0])<.8f&&fabsf(pl.p[2]-o->v[2])<.8f){picked=1;gun|=o->ch;}}
-if((press&PSP_CTRL_LTRIGGER)&&(gun&1))shoot(0,eye,f);
-if((press&PSP_CTRL_RTRIGGER)&&(gun&2))shoot(1,eye,f);
-int open=1;for(int c=0;c<3;c++)if((ld->mask>>c&1)&&!act[c])open=0;
-return open&&fabsf(pl.p[0]-ld->door[0])<.8f&&fabsf(pl.p[2]-ld->door[2])<.8f&&fabsf(pl.p[1]-ld->door[1])<1;}
-static void quad(const float*o,const float*e1,const float*e2,float l1,float l2,uint32_t col,int stretch){
-Vertex*v=sceGuGetMemory(6*sizeof(Vertex));
-static const int ix[6][2]={{0,0},{1,0},{1,1},{0,0},{1,1},{0,1}};
-for(int i=0;i<6;i++){float a=ix[i][0],b=ix[i][1];
-v[i]=(Vertex){a*(stretch?1:l1),b*(stretch?1:l2),col,o[0]+e1[0]*a*l1+e2[0]*b*l2,o[1]+e1[1]*a*l1+e2[1]*b*l2,o[2]+e1[2]*a*l1+e2[2]*b*l2};}
-sceGumDrawArray(GU_TRIANGLES,GU_TEXTURE_32BITF|GU_COLOR_8888|GU_VERTEX_32BITF|GU_TRANSFORM_3D,6,0,v);}
-static void tile(const float*o,const float*e1,const float*e2,float l1,float l2,uint32_t col,const float*eye){
-float c[3];for(int k=0;k<3;k++)c[k]=o[k]+e1[k]*l1/2+e2[k]*l2/2-eye[k];
-if(dot(c,c)<25&&(l1>1.01f||l2>1.01f)){
-for(int i=0;i<2;i++)for(int j=0;j<2;j++){float q[3];for(int k=0;k<3;k++)q[k]=o[k]+e1[k]*i*l1/2+e2[k]*j*l2/2;quad(q,e1,e2,l1/2,l2/2,col,0);}
-}else quad(o,e1,e2,l1,l2,col,0);}
-static void draw_box(const float*lo,const float*hi,int t,uint32_t tint,int stretch,const float*eye){
-static const uint32_t shade[3]={0xFFC8C8C8,0xFFFFFFFF,0xFFE4E4E4};
-sceGuTexImage(0,32,32,32,tex[t]);
-for(int ax=0;ax<3;ax++)for(int s=0;s<2;s++){
-int i=(ax+1)%3,j=(ax+2)%3;float o[3],e1[3]={0},e2[3]={0};
-o[ax]=s?hi[ax]:lo[ax];o[i]=lo[i];o[j]=lo[j];e1[i]=1;e2[j]=1;
-float lim=ax==0?ld->w:ax==1?ld->h:ld->d;
-if(o[ax]>lim+.01f||(ax!=1&&o[ax]<-.01f))continue;
-uint32_t col=tint?tint:shade[ax];
-if(stretch){quad(o,e1,e2,hi[i]-lo[i],hi[j]-lo[j],col,1);continue;}
-for(float a=lo[i];a<hi[i]-.001f;a+=2)for(float b=lo[j];b<hi[j]-.001f;b+=2){o[i]=a;o[j]=b;tile(o,e1,e2,fminf(2,hi[i]-a),fminf(2,hi[j]-b),col,eye);}}}
-static void cuboid(float x,float y,float z,float rx,float h,float rz,int t,uint32_t tint,const float*eye){
-float lo[3]={x-rx,y,z-rz},hi[3]={x+rx,y+h,z+rz};draw_box(lo,hi,t,tint,1,eye);}
-static void draw_portal(const Portal*p,uint32_t col){
-Vertex*v=sceGuGetMemory(34*sizeof(Vertex)),*in=sceGuGetMemory(18*sizeof(Vertex));
-for(int i=0;i<=16;i++){float a=i*PI/8,c=cosf(a),s=sinf(a),o[3],q[3];
-for(int k=0;k<3;k++){float base=p->p[k]+p->n[k]*.02f;o[k]=base+p->r[k]*c*.6f+p->u[k]*s;q[k]=base+p->r[k]*c*.48f+p->u[k]*s*.85f;}
-v[i*2]=(Vertex){0,0,col,o[0],o[1],o[2]};v[i*2+1]=(Vertex){0,0,col,q[0],q[1],q[2]};
-in[i+1]=(Vertex){0,0,0xFF000000|((col>>2)&0x3F3F3F),q[0],q[1],q[2]};}
-in[0]=(Vertex){0,0,0xFF000000|((col>>1)&0x7F7F7F),p->p[0]+p->n[0]*.02f,p->p[1]+p->n[1]*.02f,p->p[2]+p->n[2]*.02f};
-sceGuDisable(GU_TEXTURE_2D);
-sceGumDrawArray(GU_TRIANGLE_STRIP,GU_TEXTURE_32BITF|GU_COLOR_8888|GU_VERTEX_32BITF|GU_TRANSFORM_3D,34,0,v);
-sceGumDrawArray(GU_TRIANGLE_FAN,GU_TEXTURE_32BITF|GU_COLOR_8888|GU_VERTEX_32BITF|GU_TRANSFORM_3D,18,0,in);
-sceGuEnable(GU_TEXTURE_2D);}
-static void render(const float*eye,const float*at,int hud){
-sceGuStart(GU_DIRECT,list);
-sceGuClearColor(0xFF100808);sceGuClearDepth(0);sceGuClear(GU_COLOR_BUFFER_BIT|GU_DEPTH_BUFFER_BIT);
-sceGumMatrixMode(GU_PROJECTION);sceGumLoadIdentity();sceGumPerspective(65,16.0f/9.0f,.1f,100);
-sceGumMatrixMode(GU_VIEW);sceGumLoadIdentity();
-ScePspFVector3 e={eye[0],eye[1],eye[2]},a={at[0],at[1],at[2]},up={0,1,0};
-sceGumLookAt(&e,&a,&up);
-sceGumMatrixMode(GU_MODEL);sceGumLoadIdentity();
-for(int i=0;i<nbox;i++){Box*b=&box[i];
-if(b->t<=WHITE)draw_box(b->a,b->b,b->t==WHITE?0:1,0,0,eye);
-else if(b->t==LIFT)draw_box(b->a,b->b,4,0,1,eye);
-else{int ax=b->b[0]-b->a[0]<b->b[2]-b->a[2]?2:0;
-for(float s=b->a[ax];s<b->b[ax];s+=.5f){float x=ax==0?s:(b->a[0]+b->b[0])/2,z=ax==2?s:(b->a[2]+b->b[2])/2;
-cuboid(x,b->a[1],z,.02f,b->b[1]-b->a[1],.02f,3,b->t==GRATE?0xFF909090:0xFFFFD060,eye);}}}
-for(int i=0;i<ncube;i++)cuboid(cube[i].p[0],cube[i].p[1],cube[i].p[2],.35f,.7f,.35f,2,0,eye);
-for(int i=0;ld->o[i].t;i++){const Obj*o=&ld->o[i];
-if(o->t=='B')cuboid(o->v[0],o->v[1],o->v[2],.5f,pressed[i]?.04f:.1f,.5f,3,pressed[i]?0xFF20D020:0xFF2020D0,eye);
-if(o->t=='P'&&!picked){cuboid(o->v[0],o->v[1],o->v[2],.25f,.8f,.25f,3,0xFFC0C0C0,eye);cuboid(o->v[0],o->v[1]+1,o->v[2],.15f,.25f,.3f,3,o->ch==1?0xFFFF9020:0xFF1080FF,eye);}}
-int open=1;for(int c=0;c<3;c++)if((ld->mask>>c&1)&&!act[c])open=0;
-cuboid(ld->door[0],ld->door[1],ld->door[2],.6f,2.2f,.08f,3,open?0xFF40C040:0xFF3030A0,eye);
-if(portal[0].on)draw_portal(&portal[0],0xFFFF9020);
-if(portal[1].on)draw_portal(&portal[1],0xFF1080FF);
-if(spark>0)cuboid(sparkp[0],sparkp[1],sparkp[2],.08f,.16f,.08f,3,0xFF40FFFF,eye);
-if(gun&&hud)cuboid(eye[0]+sinf(yaw-.45f)*.5f,eye[1]-.3f,eye[2]+cosf(yaw-.45f)*.5f,.05f,.08f,.05f,3,0xFFE0E0E0,eye);
-if(hud){sceGuDisable(GU_DEPTH_TEST);sceGuDisable(GU_TEXTURE_2D);
-for(int s=0;s<2;s++){V2*v=sceGuGetMemory(9*sizeof(V2));
-uint32_t col=!(gun&(1<<s))?0xFF808080:portal[s].on?(s?0xFF1080FF:0xFFFF9020):(s?0xFF084080:0xFF804810);
-for(int i=0;i<9;i++){float an=(s?-PI/2:PI/2)+i*PI/8;v[i]=(V2){col,240+cosf(an)*9,136+sinf(an)*9,0};}
-sceGumDrawArray(GU_LINE_STRIP,GU_COLOR_8888|GU_VERTEX_32BITF|GU_TRANSFORM_2D,9,0,v);}
-sceGuEnable(GU_DEPTH_TEST);sceGuEnable(GU_TEXTURE_2D);}
-sceGuFinish();sceGuSync(0,0);}
-static void init_gu(void){
-sceGuInit();sceGuStart(GU_DIRECT,list);
-sceGuDrawBuffer(GU_PSM_8888,(void*)0,512);sceGuDispBuffer(480,272,(void*)0x88000,512);sceGuDepthBuffer((void*)0x110000,512);
-sceGuOffset(2048-240,2048-136);sceGuViewport(2048,2048,480,272);sceGuDepthRange(65535,0);
-sceGuScissor(0,0,480,272);sceGuEnable(GU_SCISSOR_TEST);
-sceGuDepthFunc(GU_GEQUAL);sceGuEnable(GU_DEPTH_TEST);sceGuEnable(GU_CLIP_PLANES);sceGuShadeModel(GU_SMOOTH);
-sceGuEnable(GU_TEXTURE_2D);sceGuTexMode(GU_PSM_8888,0,0,0);sceGuTexFunc(GU_TFX_MODULATE,GU_TCC_RGB);
-sceGuTexFilter(GU_LINEAR,GU_LINEAR);sceGuTexWrap(GU_REPEAT,GU_REPEAT);
-sceGuFinish();sceGuSync(0,0);sceDisplayWaitVblankStart();sceGuDisplay(GU_TRUE);}
-static void text(int x,int y,uint32_t c,const char*s){pspDebugScreenSetXY(x,y);pspDebugScreenSetTextColor(c);pspDebugScreenPrintf("%s",s);}
-int main(void){
-int th=sceKernelCreateThread("cb",cb_thread,0x11,0x1000,THREAD_ATTR_USER,0);
-if(th>=0)sceKernelStartThread(th,0,0);
-pspDebugScreenInitEx((void*)0,PSP_DISPLAY_PIXEL_FORMAT_8888,0);
-init_gu();make_textures();load(0);
-sceCtrlSetSamplingCycle(0);sceCtrlSetSamplingMode(PSP_CTRL_MODE_ANALOG);
-int state=0,sel=0,fb=0;unsigned old=0;float spin=0;char buf[64];
-for(;;){
-SceCtrlData pad;sceCtrlReadBufferPositive(&pad,1);
-unsigned press=pad.Buttons&~old;old=pad.Buttons;
-if(state==0){spin+=.005f;if(press&PSP_CTRL_START){load(0);state=1;}}
-else if(state==1){
-if(press&PSP_CTRL_START){state=2;sel=lvl;}
-else if(game_step(&pad,press)){if(lvl==19)state=3;else load(lvl+1);}}
-else if(state==2){
-if((press&PSP_CTRL_LEFT)&&sel>0)sel--;
-if((press&PSP_CTRL_RIGHT)&&sel<unlocked)sel++;
-if(press&PSP_CTRL_CROSS){load(sel);state=1;}
-if(press&PSP_CTRL_TRIANGLE){load(lvl);state=1;}
-if(press&PSP_CTRL_START)state=1;}
-else if(press&PSP_CTRL_START){load(0);state=1;}
-float eye[3]={pl.p[0],pl.p[1]+1.6f,pl.p[2]},at[3]={eye[0]+sinf(yaw)*cosf(pitch),eye[1]+sinf(pitch),eye[2]+cosf(yaw)*cosf(pitch)};
-if(state==0){eye[0]=ld->w/2+sinf(spin)*3;eye[1]=2.8f;eye[2]=ld->d/2+cosf(spin)*3;at[0]=ld->w/2;at[1]=1;at[2]=ld->d/2;}
-render(eye,at,state==1);
-pspDebugScreenSetOffset(fb);
-pspDebugScreenSetBackColor(0xFF000000);
-if(state==0){text(26,8,0xFFFFFFFF,"APERTURE LITE");text(26,11,0xFF00FFFF,"PRESS START");}
-else{snprintf(buf,sizeof buf,"LEVEL %02d / 20",lvl+1);text(1,1,0xFFFFFFFF,buf);}
-if(state==2){snprintf(buf,sizeof buf,"< ROOM %02d >",sel+1);text(28,10,0xFF00FFFF,"PAUSE");text(25,13,0xFFFFFFFF,buf);text(20,16,0xFFFFFFFF,"X load   TRIANGLE restart");text(24,18,0xFFFFFFFF,"START resume");}
-if(state==3){text(19,12,0xFF00FF00,"TEST COMPLETE - 20/20");text(20,15,0xFFFFFFFF,"START to play again");}
-sceDisplayWaitVblankStart();
-fb=(int)sceGuSwapBuffers();}
-return 0;}
+#include <stdlib.h>
+#include <string.h>
+
+PSP_MODULE_INFO("LumenDrift", 0, 1, 0);
+PSP_MAIN_THREAD_ATTR(PSP_THREAD_ATTR_USER | PSP_THREAD_ATTR_VFPU);
+
+#define WW 1100.0f
+#define WH 700.0f
+#define TAU 6.2831853f
+#define MAXE 128
+#define NL 15
+#define MAXSEG 24
+#define RGBA(r,g,b,a) ((unsigned)(r)|((unsigned)(g)<<8)|((unsigned)(b)<<16)|((unsigned)(a)<<24))
+
+static volatile int running = 1;
+static unsigned __attribute__((aligned(16))) list[262144];
+
+/* ---------- HOME ---------- */
+static int exit_cb(int a, int b, void *c) { running = 0; return 0; }
+static int cb_thread(SceSize n, void *p) {
+    int id = sceKernelCreateCallback("exit", exit_cb, NULL);
+    sceKernelRegisterExitCallback(id);
+    sceKernelSleepThreadCB();
+    return 0;
+}
+
+/* ---------- звук ---------- */
+static short sine[1024];
+static volatile int snd_vol = 70, snd_layer = 0, chime_req = 0, chime_note = 0;
+#define STEP(f) ((unsigned)((f) * 97391.55f)) /* 2^32 / 44100 */
+
+static int audio_thread(SceSize n, void *p) {
+    static short __attribute__((aligned(64))) buf[2048];
+    static const float pent[5] = {1.0f,1.125f,1.25f,1.5f,1.6667f};
+    unsigned ph[3] = {0}, lfo = 0, cph[4] = {0}, cst[4] = {0};
+    int env[4] = {0}, done = 0, next = 0, i, v;
+    int ch = sceAudioChReserve(PSP_AUDIO_NEXT_CHANNEL, 1024, PSP_AUDIO_FORMAT_STEREO);
+    if (ch < 0) return 0;
+    while (running) {
+        float f = 130.8f * powf(2.0f, -snd_layer / (float)(NL - 1));
+        unsigned st[3] = { STEP(f), STEP(f * 1.498f), STEP(f * 2.006f) };
+        if (done != chime_req) {
+            done = chime_req;
+            cst[next] = STEP(f * 4.0f * pent[chime_note % 5]);
+            env[next] = 7000; next = (next + 1) & 3;
+        }
+        for (i = 0; i < 1024; i++) {
+            int l, r, s = 0;
+            lfo += STEP(0.09f);
+            int m = 24000 + (sine[lfo >> 22] >> 2);
+            for (v = 0; v < 3; v++) { ph[v] += st[v]; s += sine[ph[v] >> 22] >> 4; }
+            s = (s * m) >> 15;
+            l = r = s;
+            for (v = 0; v < 4; v++) if (env[v]) {
+                cph[v] += cst[v];
+                int c = (sine[cph[v] >> 22] * env[v]) >> 15;
+                if (v & 1) { l += c; r += c >> 1; } else { r += c; l += c >> 1; }
+                if ((i & 7) == 0) env[v] -= 1 + (env[v] >> 9);
+                if (env[v] < 0) env[v] = 0;
+            }
+            buf[i*2] = l; buf[i*2+1] = r;
+        }
+        int vol = snd_vol * PSP_AUDIO_VOLUME_MAX / 100;
+        sceAudioOutputPannedBlocking(ch, vol, vol, buf);
+    }
+    sceAudioChRelease(ch);
+    return 0;
+}
+
+/* ---------- батч-рендер ---------- */
+typedef struct { unsigned c; float x, y, z; } Vtx;
+static Vtx batch[3072];
+static int nv = 0, additive = 0, glow_set = 80;
+
+static void flush(void) {
+    if (!nv) return;
+    Vtx *m = sceGuGetMemory(nv * sizeof(Vtx));
+    memcpy(m, batch, nv * sizeof(Vtx));
+    sceGuDrawArray(GU_TRIANGLES, GU_COLOR_8888 | GU_VERTEX_32BITF | GU_TRANSFORM_2D, nv, 0, m);
+    nv = 0;
+}
+static void blend(int add) {
+    if (add == additive) return;
+    flush(); additive = add;
+    if (add) sceGuBlendFunc(GU_ADD, GU_SRC_ALPHA, GU_FIX, 0, 0xFFFFFFFF);
+    else sceGuBlendFunc(GU_ADD, GU_SRC_ALPHA, GU_ONE_MINUS_SRC_ALPHA, 0, 0);
+}
+static void vtx(float x, float y, unsigned c) { Vtx *v = &batch[nv++]; v->c = c; v->x = x; v->y = y; v->z = 0; }
+static void tri(float x1, float y1, unsigned c1, float x2, float y2, unsigned c2, float x3, float y3, unsigned c3) {
+    if (nv > 3069) flush();
+    vtx(x1,y1,c1); vtx(x2,y2,c2); vtx(x3,y3,c3);
+}
+static unsigned alpha(unsigned c, float a) {
+    if (a < 0) a = 0;
+    if (a > 1) a = 1;
+    return (c & 0xFFFFFF) | ((unsigned)(a * 255) << 24);
+}
+static void rect(float x, float y, float w, float h, unsigned top, unsigned bot) {
+    tri(x,y,top, x+w,y,top, x,y+h,bot);
+    tri(x+w,y,top, x+w,y+h,bot, x,y+h,bot);
+}
+static void glow(float x, float y, float r, unsigned col, float a) {
+    int i; float px = x + r, py = y;
+    if (x < -r || y < -r || x > 480 + r || y > 272 + r) return;
+    blend(1);
+    unsigned in = alpha(col, a * (0.3f + glow_set * 0.009f)), out = col & 0xFFFFFF;
+    for (i = 1; i <= 10; i++) {
+        float nx = x + cosf(i * TAU / 10) * r, ny = y + sinf(i * TAU / 10) * r;
+        tri(x,y,in, px,py,out, nx,ny,out);
+        px = nx; py = ny;
+    }
+}
+static void diamond(float x, float y, float ang, float len, float wid, unsigned col, float a) {
+    float c = cosf(ang), s = sinf(ang);
+    unsigned e = alpha(col, a * 0.35f), m = alpha(col, a);
+    float fx = x + c*len, fy = y + s*len, bx = x - c*len, by = y - s*len;
+    blend(1);
+    tri(x,y,m, fx,fy,e, x - s*wid, y + c*wid, e);
+    tri(x,y,m, x - s*wid, y + c*wid, e, bx,by,e);
+    tri(x,y,m, bx,by,e, x + s*wid, y - c*wid, e);
+    tri(x,y,m, x + s*wid, y - c*wid, e, fx,fy,e);
+}
+static void line(float x1, float y1, float x2, float y2, float w, unsigned c1, unsigned c2) {
+    float dx = x2-x1, dy = y2-y1, d = sqrtf(dx*dx+dy*dy) + 0.001f;
+    float px = -dy/d*w, py = dx/d*w;
+    blend(1);
+    tri(x1+px,y1+py,c1, x1-px,y1-py,c1, x2,y2,c2);
+}
+static void arc(float x, float y, float r, float from, float span, unsigned col, float w) {
+    int i; blend(1);
+    for (i = 0; i < 24; i++) {
+        float a = from + span * i / 24, b = from + span * (i+1) / 24;
+        float c1 = cosf(a), s1 = sinf(a), c2 = cosf(b), s2 = sinf(b);
+        tri(x+c1*r,y+s1*r,col, x+c1*(r+w),y+s1*(r+w),col, x+c2*r,y+s2*r,col);
+        tri(x+c2*r,y+s2*r,col, x+c1*(r+w),y+s1*(r+w),col, x+c2*(r+w),y+s2*(r+w),col);
+    }
+}
+
+/* ---------- шрифт 5x7 ---------- */
+static const unsigned char LAT[26][5] = {
+{126,17,17,17,126},{127,73,73,73,54},{62,65,65,65,34},{127,65,65,34,28},{127,73,73,73,65},{127,9,9,9,1},{62,65,73,73,122},
+{127,8,8,8,127},{0,65,127,65,0},{32,64,65,63,1},{127,8,20,34,65},{127,64,64,64,64},{127,2,12,2,127},{127,4,8,16,127},
+{62,65,65,65,62},{127,9,9,9,6},{62,65,81,33,94},{127,9,25,41,70},{70,73,73,73,49},{1,1,127,1,1},{63,64,64,64,63},
+{31,32,64,32,31},{63,64,56,64,63},{99,20,8,20,99},{7,8,112,8,7},{97,81,73,69,67}};
+static const unsigned char CYR[32][5] = {
+{126,17,17,17,126},{127,73,73,73,49},{127,73,73,73,54},{127,1,1,1,1},{96,62,33,63,96},{127,73,73,73,65},{119,8,127,8,119},{34,65,73,73,54},
+{127,16,8,4,127},{124,33,18,9,124},{127,8,20,34,65},{64,62,1,1,127},{127,2,12,2,127},{127,8,8,8,127},{62,65,65,65,62},{127,1,1,1,127},
+{127,9,9,9,6},{62,65,65,65,34},{1,1,127,1,1},{39,72,72,72,63},{14,17,127,17,14},{99,20,8,20,99},{63,32,32,63,96},{7,8,8,8,127},
+{127,64,127,64,127},{63,32,63,32,127},{1,127,72,72,48},{127,72,48,0,127},{127,72,72,72,48},{34,65,73,73,62},{127,8,62,65,62},{70,41,25,9,127}};
+static const unsigned char DIG[10][5] = {
+{62,81,73,69,62},{0,66,127,64,0},{66,97,81,73,70},{33,65,69,75,49},{24,20,18,127,16},
+{39,69,69,69,57},{60,74,73,73,48},{1,113,9,5,3},{54,73,73,73,54},{6,73,73,41,30}};
+
+static int utf8(const char **s) {
+    const unsigned char *p = (const unsigned char *)*s;
+    if (p[0] < 128) { *s += 1; return p[0]; }
+    *s += 2; return ((p[0] & 31) << 6) | (p[1] & 63);
+}
+static const unsigned char *glyph(int c) {
+    static const unsigned char pc[5]={35,19,8,100,98}, co[5]={0,54,54,0,0}, mi[5]={8,8,8,8,8},
+        yo[5]={124,85,84,85,68}, lt[5]={8,20,34,65,0}, gt[5]={0,65,34,20,8};
+    if (c >= 'A' && c <= 'Z') return LAT[c-'A'];
+    if (c >= '0' && c <= '9') return DIG[c-'0'];
+    if (c >= 0x410 && c <= 0x42F) return CYR[c-0x410];
+    if (c == 0x401) return yo;
+    if (c == '%') return pc;
+    if (c == ':') return co;
+    if (c == '-') return mi;
+    if (c == '<') return lt;
+    if (c == '/') { static const unsigned char sl[5]={32,16,8,4,2}; return sl; }
+    if (c == '>') return gt;
+    return NULL;
+}
+static void text(float cx, float y, float sc, unsigned col, const char *str) {
+    const char *s = str; int n = 0, i, j;
+    while (*s) { utf8(&s); n++; }
+    float x = cx - n * 3 * sc;
+    for (s = str; *s; x += 6 * sc) {
+        const unsigned char *g = glyph(utf8(&s));
+        if (!g) continue;
+        for (i = 0; i < 5; i++) for (j = 0; j < 7; j++)
+            if (g[i] & (1 << j)) rect(x + i*sc, y + j*sc, sc, sc, col, col);
+    }
+}
+
+/* ---------- мир ---------- */
+enum { SPARK, BELL, POLLEN, SPINDLE, COMB, RAY, SIPHON, LANTERN, URCHIN, SNAKE, SUN, ORB, NT };
+typedef struct { int type, alive, cores, angry; float x, y, vx, vy, a, t, cd, stun; } Ent;
+typedef struct { float x, y, r, life; unsigned c; float g; } Ring;
+typedef struct { unsigned top, bot, a, b; } Pal;
+static const Pal pal[NL] = {
+#define P(r,g,b) RGBA(r,g,b,255)
+ {P(22,128,122),P(6,66,62), P(120,255,210),P(190,255,140)}, /* бирюза-изумруд */
+ {P(14,112,128),P(4,54,70), P(110,250,230),P(160,255,180)},
+ {P(10,90,135), P(4,40,78), P(100,220,255),P(150,255,225)},
+ {P(14,64,142), P(5,26,80), P(90,170,255), P(120,240,255)}, /* сапфир */
+ {P(18,48,125), P(7,18,68), P(110,150,255),P(100,225,255)},
+ {P(32,34,112), P(12,12,55),P(140,130,255),P(120,200,255)}, /* индиго */
+ {P(48,30,110), P(18,10,52),P(165,125,255),P(220,160,255)},
+ {P(72,28,112), P(28,8,52), P(200,120,255),P(255,150,230)}, /* аметист */
+ {P(82,18,90),  P(32,5,40), P(235,105,240),P(255,140,200)},
+ {P(98,12,52),  P(38,3,22), P(255,90,150), P(255,160,170)}, /* рубин */
+ {P(80,8,30),   P(28,2,12), P(255,80,110), P(255,145,110)}, /* бордо */
+ {P(72,36,10),  P(28,13,2), P(255,170,60), P(255,120,70)},  /* янтарь */
+ {P(54,28,14),  P(18,8,5),  P(255,190,80), P(255,150,90)},
+ {P(16,22,105), P(4,5,45),  P(80,120,255), P(255,200,90)},  /* ультрамарин */
+ {P(10,16,120), P(3,3,38),  P(70,110,255), P(255,215,80)}}; /* и золото */
+#undef P
+
+static Ent E[MAXE];
+static Ring R[24];
+static float sx[MAXSEG], sy[MAXSEG], sa[MAXSEG], pvx, pvy, energy = 1, aggr = 0, camx, camy, T = 0, fade = 0, hurt = 0;
+static float portx[2], porty[2];
+static int layer = 0, points = 0, entry_points = 0, nseg = 6, hold = 99;
+
+/* ---------- сохранение ---------- */
+#define SAVE_PATH "ms0:/PSP/GAME/LumenDrift/save.bin"
+#define SAVE_MAGIC 0x4C445231u
+#define SAVE_VERSION 3u /* v1, v2: без полей форм */
+
+typedef struct {
+    unsigned magic, version;
+    int max_layer, last_layer;        /* 1..15 */
+    int volume, glow, show_fps;
+    int segments, points;             /* длина и очки роста */
+    unsigned form_mask, form;         /* v3: открытые формы и выбранная */
+    unsigned checksum;                /* всегда последнее поле */
+} Save;
+
+static int max_layer = 0, show_fps = 0;
+
+static int form = 0;              /* 0..4 */
+static unsigned form_mask = 1;
+static float pierce = 0;          /* пробивной рывок левиафана */
+static int halo = 0;              /* ореол наутилуса */
+static float tx[32], ty[32];      /* звёздный шлейф */
+
+static void unlock_forms(int l, int apply) {
+    int t = l / 3;
+    if (apply && !(form_mask & (1u << t))) form = t;
+    form_mask |= (2u << t) - 1;
+}
+
+static unsigned checksum(const Save *d, unsigned len) { /* FNV-1a */
+    const unsigned char *p = (const unsigned char *)d;
+    unsigned h = 2166136261u, i;
+    for (i = 0; i < len; i++) h = (h ^ p[i]) * 16777619u;
+    return h;
+}
+static int segments_for(int pts) {
+    int n = 6 + pts / 8;
+    return n > MAXSEG ? MAXSEG : n;
+}
+static void save_game(void) {
+    Save d;
+    if (layer > max_layer) max_layer = layer;
+    d.magic = SAVE_MAGIC; d.version = SAVE_VERSION;
+    d.max_layer = max_layer + 1; d.last_layer = layer + 1;
+    d.volume = snd_vol; d.glow = glow_set; d.show_fps = show_fps;
+    d.segments = segments_for(points); d.points = points;
+    d.form_mask = form_mask; d.form = form;
+    d.checksum = checksum(&d, offsetof(Save, checksum));
+    SceUID f = sceIoOpen(SAVE_PATH, PSP_O_WRONLY | PSP_O_CREAT | PSP_O_TRUNC, 0777);
+    if (f < 0) return; /* нет карты или папки: играем без сохранения */
+    sceIoWrite(f, &d, sizeof(d));
+    sceIoClose(f);
+}
+static void load_game(void) {
+    Save d;
+    SceUID f = sceIoOpen(SAVE_PATH, PSP_O_RDONLY, 0777);
+    if (f < 0) return;
+    int got = sceIoRead(f, &d, sizeof(d));
+    sceIoClose(f);
+    if (got < 40 || d.magic != SAVE_MAGIC) return;
+    if (d.version == 1u || d.version == 2u) {
+        /* старый файл: 40 байт, сумма лежит на месте form_mask */
+        if (got != 40 || d.form_mask != checksum(&d, offsetof(Save, form_mask))) return;
+    } else if (d.version != SAVE_VERSION || got != (int)sizeof(d)
+        || d.checksum != checksum(&d, offsetof(Save, checksum))) return;
+    int top = d.version == 1u ? 6 : NL;
+    if (d.max_layer < 1) d.max_layer = 1;
+    if (d.max_layer > top) d.max_layer = top;
+    if (d.last_layer < 1) d.last_layer = 1;
+    if (d.last_layer > top) d.last_layer = top;
+    if (d.volume < 0 || d.volume > 100 || d.glow < 0 || d.glow > 100
+        || d.segments < 6 || d.segments > MAXSEG || d.points < 0 || d.points > 1000000) return;
+    max_layer = d.max_layer - 1; layer = d.last_layer - 1;
+    snd_vol = d.volume; glow_set = d.glow; show_fps = d.show_fps != 0;
+    points = d.points; nseg = d.segments;
+    if (d.version == SAVE_VERSION) {
+        form_mask = (d.form_mask & 31u) | 1u;
+        form = d.form < 5 && (form_mask & (1u << d.form)) ? (int)d.form : 0;
+    } else unlock_forms(max_layer, 1); /* миграция по достигнутой глубине */
+}
+
+static float zs(void) { return 1.0f + layer * 0.035f; } /* размер */
+static float ss(void) { return 1.0f + layer * 0.04f; }  /* скорость */
+static const int biome[5][2] = {{BELL,POLLEN},{SPINDLE,COMB},{RAY,SIPHON},{LANTERN,URCHIN},{SNAKE,SUN}};
+static int want(int type) {
+    static const int base[NT] = {0, 3, 2, 8, 2, 3, 2, 2, 2, 2, 1, 0};
+    int b = layer / 3, d = layer % 3;
+    if (type == SPARK) return 32 + layer - (int)(aggr * 10);
+    if (type == biome[b][0] || type == biome[b][1]) {
+        if (type == SPINDLE) return 8 + d*2 + (int)(aggr * 4);
+        if (type == SUN) return 1 + (d == 2);
+        return base[type] + d + (aggr > 0.6f);
+    }
+    /* одиночные гости на стыке зон */
+    if (d == 2 && b < 4 && type == biome[b+1][0]) return 1;
+    if (d == 0 && b > 0 && type == biome[b-1][1]) return 1;
+    return 0;
+}
+/* k-е звено цепочки (сифонофора, змей) */
+static void node(const Ent *e, int k, float *x, float *y) {
+    float c = cosf(e->a), s = sinf(e->a), z = 1.0f + layer * 0.035f;
+    float w = sinf(e->t*5 - k*0.8f) * (k ? 5 : 0);
+    *x = e->x - (c*k*11 + s*w) * z;
+    *y = e->y - (s*k*11 - c*w) * z;
+}
+static float rnd(float a, float b) { return a + (b - a) * (rand() % 10000) / 10000.0f; }
+static float wrapa(float a) { while (a > 3.14159f) a -= TAU; while (a < -3.14159f) a += TAU; return a; }
+static void ring(float x, float y, unsigned c) {
+    int i; for (i = 0; i < 24; i++) if (R[i].life <= 0) { R[i] = (Ring){x, y, 4, 1, c, 1.3f}; return; }
+}
+static Ent *spawn(int type, float x, float y) {
+    int i;
+    for (i = 0; i < MAXE; i++) if (!E[i].alive) {
+        Ent *e = &E[i];
+        memset(e, 0, sizeof(*e));
+        e->type = type; e->alive = 1; e->x = x; e->y = y;
+        e->a = rnd(-3.14f, 3.14f); e->t = rnd(0, TAU);
+        e->cores = type == BELL ? 1 + rand() % 2 : type == LANTERN ? 3 : type == SIPHON ? 7
+                 : type == SNAKE ? 9 : type == SUN ? 3 + rand() % 2 : 1;
+        if (type == SNAKE) e->cd = rnd(2, 4);
+        return e;
+    }
+    return NULL;
+}
+static int spawn_far(int type) {
+    float x, y; int k = 0;
+    do { x = rnd(40, WW-40); y = rnd(40, WH-40); } while (hypotf(x-sx[0], y-sy[0]) < 280 && ++k < 30);
+    if (type == SPINDLE && want(SPINDLE) > 1) {
+        int i, m = 3 + rand() % 3;
+        for (i = 0; i < m; i++) spawn(type, x + rnd(-30,30), y + rnd(-30,30));
+        return m;
+    }
+    spawn(type, x, y);
+    return 1;
+}
+static void start_layer(int l) {
+    int i;
+    layer = snd_layer = l; entry_points = points;
+    unlock_forms(l, 1); pierce = 0; halo = 0;
+    memset(E, 0, sizeof(E)); memset(R, 0, sizeof(R));
+    for (i = 0; i < MAXSEG; i++) { sx[i] = WW/2 - i*7; sy[i] = WH/2; sa[i] = 0; }
+    for (i = 0; i < 32; i++) { tx[i] = WW/2; ty[i] = WH/2; }
+    pvx = pvy = 0; energy = 1; aggr = 0; fade = 1; hold = 99;
+    portx[0] = WW - 160; porty[0] = WH - 150; portx[1] = 160; porty[1] = 150;
+    for (i = SPARK; i < ORB; i++) {
+        int m = 0;
+        while (m < want(i)) m += spawn_far(i);
+    }
+    camx = sx[0] - 240; camy = sy[0] - 136;
+}
+static void eat(float x, float y, int gain, int demo) {
+    ring(x, y, pal[layer].b);
+    if (demo) return;
+    points += gain; chime_note += 1 + (gain > 1); chime_req++;
+}
+
+static void damage(float dx, float dy, float d, int demo) {
+    if (demo || pierce > 0 || halo || hurt > 0) return;
+    int lost = 6 + layer/2;
+    hurt = 1.5f; points = points > lost ? points - lost : 0;
+    pvx = dx/d*6; pvy = dy/d*6;
+}
+
+static void update(float ix, float iy, int cross, int demo) {
+    int i, n[NT] = {0};
+    float dt = 1.0f/60, mag = hypotf(ix, iy);
+    int boost = 0;
+    T += dt;
+    if (cross) { hold++; boost = hold > 10 && energy > 0; }
+    else {
+        if (hold > 0 && hold <= 10 && energy >= 0.25f) {
+            static const float imp[5] = {8.5f, 12.0f, 9.0f, 8.5f, 13.0f};
+            pvx += cosf(sa[0]) * imp[form]; pvy += sinf(sa[0]) * imp[form];
+            energy -= 0.25f; aggr += 0.08f; ring(sx[0], sy[0], pal[layer].a);
+            if (form == 1) { /* круговая волна: оглушает мелких */
+                int j;
+                for (j = 0; j < MAXE; j++) if (E[j].alive && (E[j].type >= BELL && E[j].type <= COMB)
+                    && hypotf(E[j].x - sx[0], E[j].y - sy[0]) < 125) E[j].stun = 2.5f;
+                for (j = 0; j < 24; j++) if (R[j].life <= 0) { R[j] = (Ring){sx[0], sy[0], 8, 1, 0xFFFFFFFF, 3.0f}; break; }
+            }
+            if (form == 4) pierce = 0.7f;
+        }
+        hold = 0;
+    }
+    if (boost) {
+        energy -= dt * 0.35f; aggr += dt * 0.06f;
+        if (((int)(T*60)) % 14 == 0) ring(sx[0], sy[0], pal[layer].a);
+    } else energy += dt * (mag > 0.1f ? 0.2f : 0.55f);
+    energy = energy < 0 ? 0 : energy > 1 ? 1 : energy;
+    aggr -= dt * 0.025f; aggr = aggr < 0 ? 0 : aggr > 1 ? 1 : aggr;
+
+    if (mag > 0.01f) sa[0] = wrapa(sa[0] + wrapa(atan2f(iy, ix) - sa[0]) * 0.15f);
+    static const float cruise[5] = {0.39f, 0.37f, 0.48f, 0.40f, 0.42f};
+    static const float extra[5] = {0.55f, 0.35f, 0.62f, 0.50f, 0.75f};
+    static const float pull[5] = {120, 115, 130, 135, 190};
+    if (pierce > 0) pierce -= dt;
+    halo = form == 3 && boost;
+    int pulling = boost || pierce > 0;
+    float thrust = mag * cruise[form] + (boost ? extra[form] : 0) + (pierce > 0 ? 0.7f : 0);
+    pvx = (pvx + cosf(sa[0]) * thrust) * 0.88f; pvy = (pvy + sinf(sa[0]) * thrust) * 0.88f;
+    float v = hypotf(pvx, pvy);
+    if (v > 13) { pvx *= 13 / v; pvy *= 13 / v; v = 13; }
+    if (((int)(T*60)) % 3 == 0) {
+        for (i = 31; i > 0; i--) { tx[i] = tx[i-1]; ty[i] = ty[i-1]; }
+        tx[0] = sx[0]; ty[0] = sy[0];
+    }
+    sx[0] += pvx; sy[0] += pvy;
+    if (sx[0] < 15) { sx[0] = 15; pvx = fabsf(pvx); }
+    if (sx[0] > WW-15) { sx[0] = WW-15; pvx = -fabsf(pvx); }
+    if (sy[0] < 15) { sy[0] = 15; pvy = fabsf(pvy); }
+    if (sy[0] > WH-15) { sy[0] = WH-15; pvy = -fabsf(pvy); }
+
+    nseg = segments_for(points);
+    static float space = 7;
+    space += ((boost ? 9.0f : 7.0f) - space) * 0.1f;
+    for (i = 1; i < MAXSEG; i++) {
+        float a = atan2f(sy[i-1]-sy[i], sx[i-1]-sx[i]), d = wrapa(a - sa[i-1]);
+        if (d > 0.4f) a = sa[i-1] + 0.4f;
+        if (d < -0.4f) a = sa[i-1] - 0.4f;
+        sa[i] = wrapa(a);
+        sx[i] += (sx[i-1] - cosf(a)*space - sx[i]) * 0.65f;
+        sy[i] += (sy[i-1] - sinf(a)*space - sy[i]) * 0.65f;
+        float ex = sx[i] - sx[i-1], ey = sy[i] - sy[i-1], ed = hypotf(ex, ey);
+        if (ed > space * 1.25f) {
+            sx[i] = sx[i-1] + ex * space * 1.25f / ed;
+            sy[i] = sy[i-1] + ey * space * 1.25f / ed;
+        }
+    }
+
+    int attacking = boost || pierce > 0 || v > 4.2f;
+    float z = zs(), q = ss();
+    for (i = 0; i < MAXE; i++) {
+        Ent *e = &E[i];
+        if (!e->alive) continue;
+        n[e->type]++;
+        float dx = sx[0] - e->x, dy = sy[0] - e->y, d = hypotf(dx, dy) + 0.01f;
+        e->t += dt; if (e->cd > 0) e->cd -= dt;
+        switch (e->type) {
+        case SPARK: {
+            e->a += sinf(e->t * 1.7f + i) * 0.05f;
+            e->vx += cosf(e->a) * 0.02f * q; e->vy += sinf(e->a) * 0.02f * q;
+            if (pulling && d < pull[form]) { e->vx += dx/d * 0.5f; e->vy += dy/d * 0.5f; }
+            e->vx *= 0.96f; e->vy *= 0.96f;
+            float along = dx*cosf(sa[0]) + dy*sinf(sa[0]), side = dy*cosf(sa[0]) - dx*sinf(sa[0]);
+            if (d < 11 + v*0.8f || (form == 2 && fabsf(side) < 44 && fabsf(along) < 16)) { e->alive = 0; eat(e->x, e->y, 1, demo); }
+        } break;
+        case BELL:
+            if (sinf(e->t * 2.2f) > 0.96f) { e->vx += cosf(e->a)*0.14f*q; e->vy += sinf(e->a)*0.14f*q; }
+            e->a += sinf(e->t * 0.4f + i) * 0.008f;
+            e->vx *= 0.97f; e->vy *= 0.97f;
+            if (form == 4 && pulling && d < pull[form]) { e->vx += dx/d * 0.15f; e->vy += dy/d * 0.15f; }
+            if (d < 20*z + v*0.5f && e->cd <= 0) {
+                int got = pierce > 0 ? e->cores : 1;
+                e->cd = 0.5f; e->cores -= got; eat(e->x, e->y, 3*got, demo);
+                if (e->cores <= 0) e->alive = 0;
+            }
+            break;
+        case POLLEN:
+            e->a += 0.004f; e->vx *= 0.95f; e->vy *= 0.95f;
+            if (!e->angry && d < 85) { /* раскрытие и облако Искр */
+                int k; e->angry = 1; e->cd = 8; ring(e->x, e->y, pal[layer].b);
+                for (k = 0; k < 7; k++) {
+                    Ent *p = spawn(SPARK, e->x, e->y);
+                    if (p) { p->a = k*TAU/7; p->vx = cosf(p->a)*1.8f; p->vy = sinf(p->a)*1.8f; }
+                }
+            }
+            if (e->angry && e->cd <= 0 && d > 150) e->angry = 0;
+            break;
+        case SPINDLE: {
+            float sp = 0.07f;
+            if (pulling && d < 150 && e->cd <= 0) { /* резкий уход вбок */
+                float side = (dy*cosf(sa[0]) - dx*sinf(sa[0])) > 0 ? -1.57f : 1.57f;
+                e->a = sa[0] + side; e->cd = 0.9f;
+                e->vx = cosf(e->a)*5*q; e->vy = sinf(e->a)*5*q;
+            } else {
+                int j;
+                for (j = 0; j < MAXE; j++) if (j != i && E[j].alive && E[j].type == SPINDLE) {
+                    float gx = E[j].x - e->x, gy = E[j].y - e->y, g = hypotf(gx, gy);
+                    if (g > 30 && g < 200) { e->a += wrapa(atan2f(gy, gx) - e->a) * 0.02f; break; }
+                }
+            }
+            e->vx = (e->vx + cosf(e->a)*sp*q) * 0.94f; e->vy = (e->vy + sinf(e->a)*sp*q) * 0.94f;
+            if (d < 13*z + v*0.8f) { e->alive = 0; eat(e->x, e->y, 8, demo); }
+        } break;
+        case COMB:
+            e->a += sinf(e->t*0.8f + i) * 0.015f;
+            e->vx = e->vx*0.95f + cosf(e->a)*0.045f*q; e->vy = e->vy*0.95f + sinf(e->a)*0.045f*q;
+            if (e->cd <= 0) {
+                Ent *p = spawn(ORB, e->x - cosf(e->a)*30, e->y - sinf(e->a)*30);
+                if (p) p->cd = 6;
+                e->cd = 1.1f;
+            }
+            break;
+        case ORB: /* берётся только на скорости */
+            if (e->cd <= 0) e->alive = 0;
+            else if (v > 3.2f && d < 15 + v) { e->alive = 0; eat(e->x, e->y, 3, demo); }
+            break;
+        case RAY: {
+            float turn = sinf(e->t*0.6f + i);
+            e->a += turn * 0.018f;
+            e->vx = cosf(e->a)*1.3f*q; e->vy = sinf(e->a)*1.3f*q;
+            if (fabsf(turn) > 0.6f && d < 17*z + v*0.5f) { e->alive = 0; eat(e->x, e->y, 12, demo); }
+        } break;
+        case SIPHON: {
+            float nx, ny;
+            node(e, e->cores - 1, &nx, &ny);
+            e->a += sinf(e->t*0.7f + i) * 0.012f;
+            if (e->cd <= 0 && hypotf(sx[0]-nx, sy[0]-ny) < 12*z + v*0.5f) {
+                e->cores--; e->cd = 0.35f; eat(nx, ny, 3, demo);
+                e->a = atan2f(-dy, -dx); e->vx = cosf(e->a)*3*q; e->vy = sinf(e->a)*3*q;
+                if (e->cores <= 0) e->alive = 0;
+            }
+            e->vx = e->vx*0.95f + cosf(e->a)*0.035f*q; e->vy = e->vy*0.95f + sinf(e->a)*0.035f*q;
+        } break;
+        case LANTERN: {
+            float c = cosf(e->a), s = sinf(e->a); int k;
+            for (k = 0; k < e->cores; k++) {
+                float nx = e->x + c*(14 - k*16)*z, ny = e->y + s*(14 - k*16)*z;
+                if (attacking && e->cd <= 0 && hypotf(sx[0]-nx, sy[0]-ny) < 14*z + v*0.5f) {
+                    e->cores--; e->cd = pierce > 0 ? 0.15f : 0.9f; e->angry = 1; eat(nx, ny, 10, demo);
+                    break;
+                }
+            }
+            if (!e->cores) { e->alive = 0; break; }
+            if (e->angry && e->cd <= 0) {
+                e->a = atan2f(dy, dx); e->angry = 0; e->cd = 2.0f - layer*0.07f;
+                float lv = (3.0f + aggr * 3.0f) * q;
+                e->vx = cosf(e->a)*lv; e->vy = sinf(e->a)*lv; ring(e->x, e->y, pal[layer].b);
+            }
+            if (e->angry) e->a += wrapa(atan2f(dy, dx) - e->a) * 0.05f;
+            e->vx = e->vx*0.95f + cosf(e->a)*0.012f*q; e->vy = e->vy*0.95f + sinf(e->a)*0.012f*q;
+            if (halo && d < 45 + 26*z) { e->vx = -dx/d * 4; e->vy = -dy/d * 4; e->angry = 0; }
+            if (d < 26*z && hypotf(e->vx, e->vy) > 1.5f) damage(dx, dy, d, demo);
+        } break;
+        case URCHIN: {
+            float ph = sinf(e->t*1.3f + i)*4; ph = ph > 1 ? 1 : ph < -1 ? -1 : ph;
+            float r = (21 + 9*ph) * z;
+            e->vx = e->vx*0.95f + cosf(e->a)*0.01f; e->vy = e->vy*0.95f + sinf(e->a)*0.01f;
+            if ((r < 16*z || pierce > 0) && d < 18*z + v*0.5f) { e->alive = 0; eat(e->x, e->y, 14, demo); }
+            else if (d < r) damage(dx, dy, d, demo);
+        } break;
+        case SNAKE: /* angry: 0 патруль, 1 прицел, 2 бросок */
+            if (e->angry == 0) {
+                e->a += sinf(e->t*0.9f + i) * 0.02f;
+                e->vx = e->vx*0.93f + cosf(e->a)*0.11f*q; e->vy = e->vy*0.93f + sinf(e->a)*0.11f*q;
+                if (e->cd <= 0 && !demo && d < 150 + aggr*130) { e->angry = 1; e->cd = 1.0f; e->a = atan2f(dy, dx); }
+            } else if (e->angry == 1) {
+                e->vx *= 0.85f; e->vy *= 0.85f;
+                if (e->cd <= 0) { e->angry = 2; e->cd = 0.6f; e->vx = cosf(e->a)*5.5f*q; e->vy = sinf(e->a)*5.5f*q; }
+            } else {
+                if (halo && d < 55) { e->vx = -dx/d * 4; e->vy = -dy/d * 4; e->cd = 0; }
+                else if (d < 15*z) damage(dx, dy, d, demo);
+                if (e->cd <= 0) { e->angry = 0; e->cd = 3.5f - aggr*1.5f; }
+            }
+            if (attacking && e->stun <= 0 && hurt <= 0) {
+                int k; float nx, ny;
+                for (k = 3; k < e->cores; k++) {
+                    node(e, k, &nx, &ny);
+                    if (hypotf(sx[0]-nx, sy[0]-ny) < 11*z + v*0.5f) {
+                        e->cores -= 2; e->stun = 0.4f; eat(nx, ny, 9, demo);
+                        if (e->cores <= 3) e->alive = 0;
+                        break;
+                    }
+                }
+            }
+            break;
+        case SUN: {
+            int k;
+            e->vx = e->vx*0.97f + cosf(e->a)*0.008f; e->vy = e->vy*0.97f + sinf(e->a)*0.008f;
+            e->a += 0.002f;
+            for (k = 0; k < e->cores; k++) {
+                float a = e->t*0.5f + k*1.5708f, nx = e->x + cosf(a)*18*z, ny = e->y + sinf(a)*18*z;
+                if (e->cd <= 0 && hypotf(sx[0]-nx, sy[0]-ny) < 13*z + v*0.5f) {
+                    e->cores--; e->cd = 0.5f; eat(nx, ny, 20, demo); energy = 1;
+                    if (!e->cores) e->alive = 0;
+                    break;
+                }
+            }
+        } break;
+        }
+        if (e->stun > 0) { e->stun -= dt; e->vx *= 0.6f; e->vy *= 0.6f; }
+        e->x += e->vx; e->y += e->vy;
+        if (e->x < 20 || e->x > WW-20) { e->vx = -e->vx; e->a = 3.14159f - e->a; e->x = e->x < 20 ? 20 : WW-20; }
+        if (e->y < 20 || e->y > WH-20) { e->vy = -e->vy; e->a = -e->a; e->y = e->y < 20 ? 20 : WH-20; }
+    }
+    /* мягкое пополнение под темп игрока */
+    if (((int)(T*60)) % (90 - layer*3) == 0) {
+        for (i = SPARK; i < ORB; i++)
+            if (n[i] < want(i)) { spawn_far(i); break; }
+    }
+    for (i = 0; i < 24; i++) if (R[i].life > 0) { R[i].r += R[i].g; R[i].life -= 0.025f; }
+    for (i = 0; i < 2; i++) {
+        portx[i] += cosf(T*0.3f + i*3)*0.15f; porty[i] += sinf(T*0.4f + i*3)*0.15f;
+        int to = layer + (i ? -1 : 1);
+        if (!demo && to >= 0 && to < NL && hypotf(sx[0]-portx[i], sy[0]-porty[i]) < 20) { start_layer(to); save_game(); break; }
+    }
+    if (hurt > 0) hurt -= dt;
+    camx += (sx[0] - 240 - camx) * 0.11f; camy += (sy[0] - 136 - camy) * 0.11f;
+    camx = camx < 0 ? 0 : camx > WW-480 ? WW-480 : camx;
+    camy = camy < 0 ? 0 : camy > WH-272 ? WH-272 : camy;
+}
+
+/* ---------- формы ---------- */
+static const char *form_name[5] = {"ЛЮМИНОФОР","МЕДУЗА-КОЛОКОЛ","СКАТ-КРЫЛО","КРИСТАЛЬНЫЙ НАУТИЛУС","АСТРАЛЬНЫЙ ЛЕВИАФАН"};
+
+static void ray(float x, float y, float a, float r0, float r1, float w, unsigned c) {
+    line(x + cosf(a)*r0, y + sinf(a)*r0, x + cosf(a)*r1, y + sinf(a)*r1, w, alpha(c,0.8f), alpha(c,0));
+}
+static void draw_hero(void) {
+    int i, k;
+    float grow = (nseg - 6) / 18.0f, g = 1 + grow*0.35f;
+    float flick = (hurt > 0 && ((int)(T*12) & 1)) ? 0.3f : 1.0f;
+    float x = sx[0] - camx, y = sy[0] - camy, c = cosf(sa[0]), sn = sinf(sa[0]);
+    static const unsigned tint[5] = {0, RGBA(255,160,230,255), RGBA(110,210,255,255), RGBA(170,255,210,255), RGBA(255,215,120,255)};
+    unsigned col = form ? tint[form] : RGBA(110 + (int)(140*grow), 250 - (int)(90*grow), 235, 255);
+#define PX(f,l) (x + c*(f) - sn*(l))
+#define PY(f,l) (y + sn*(f) + c*(l))
+    if (form == 0) {
+    for (i = nseg-1; i >= 0; i--) {
+        float x = sx[i] - camx, y = sy[i] - camy, f = 1.0f - (float)i / (nseg + 3);
+        float w = sa[i] + 1.5708f, beat = sinf(T*6 - i*0.6f);
+        glow(x, y, 8 + 10*f, col, 0.22f*f*flick);
+        diamond(x, y, sa[i], 7 + 2*f, 3 + 5*f + beat, col, 0.85f*flick);
+        if (i < 6) for (k = -1; k <= 1; k += 2) /* реснички */
+            line(x, y, x + cosf(w)*k*(11 + beat*3) - cosf(sa[i])*5, y + sinf(w)*k*(11 + beat*3) - sinf(sa[i])*5, 1, alpha(col,0.6f), alpha(col,0));
+        if ((i == 4 && nseg >= 10) || (i == 10 && nseg >= 16)) for (k = -1; k <= 1; k += 2) { /* плавники-лучи */
+            int m; for (m = 0; m < 3; m++) {
+                float a = sa[i] + k*(1.4f + m*0.4f) + beat*0.15f;
+                line(x, y, x + cosf(a)*(28 - m*5), y + sinf(a)*(28 - m*5), 2.5f, alpha(col,0.6f), alpha(col,0));
+            }
+        }
+    }
+    } else if (form == 1) { /* медуза: щупальца по цепочке и купол */
+        for (k = -3; k <= 3; k++) {
+            float px = PX(-8, k*5*g), py = PY(-8, k*5*g);
+            for (i = 2; i < nseg + 4; i += 2) {
+                float o = k*5*g + sinf(T*5 - i*0.5f + k)*5, w = sa[i] + 1.5708f;
+                float nx = sx[i] - camx + cosf(w)*o - c*10, ny = sy[i] - camy + sinf(w)*o - sn*10;
+                line(px, py, nx, ny, 1.4f, alpha(col, 0.7f*flick), alpha(col, 0.35f));
+                px = nx; py = ny;
+            }
+        }
+        float q = sinf(T*5), r = 20*g*(1 - q*0.1f);
+        glow(x, y, r*2, col, 0.3f*flick);
+        blend(1);
+        for (i = 0; i < 12; i++) {
+            float u = -1.8f + i*0.3f, w = u + 0.3f, wd = 1 + q*0.15f;
+            unsigned in = alpha(col, 0.1f), rim = alpha(col, 0.65f*flick);
+            tri(PX(-6,0), PY(-6,0), in, PX(cosf(u)*r, sinf(u)*r*wd), PY(cosf(u)*r, sinf(u)*r*wd), rim,
+                PX(cosf(w)*r, sinf(w)*r*wd), PY(cosf(w)*r, sinf(w)*r*wd), rim);
+        }
+    } else if (form == 2) { /* скат: два волнообразных крыла */
+        for (k = -1; k <= 1; k += 2) for (i = 0; i < 7; i++) {
+            float u = i / 7.0f, w = (i+1) / 7.0f;
+            float a1 = sinf(T*6 - u*3)*7*u, a2 = sinf(T*6 - w*3)*7*w;
+            float l1 = k*u*44*g, l2 = k*w*44*g;
+            float f1 = 16 - u*24 + a1, f2 = 16 - w*24 + a2, b1 = -16 - u*6 + a1, b2 = -16 - w*6 + a2;
+            unsigned c1 = alpha(col, (0.75f - u*0.5f)*flick), c2 = alpha(col, 0.2f);
+            blend(1);
+            tri(PX(f1,l1), PY(f1,l1), c1, PX(f2,l2), PY(f2,l2), c1, PX(b1,l1), PY(b1,l1), c2);
+            tri(PX(f2,l2), PY(f2,l2), c1, PX(b2,l2), PY(b2,l2), c2, PX(b1,l1), PY(b1,l1), c2);
+            line(PX(f1,l1), PY(f1,l1), PX(f2,l2), PY(f2,l2), 1, alpha(col,0.9f), alpha(col,0.9f));
+        }
+        diamond(x, y, sa[0], 18*g, 7*g, col, flick);
+        for (i = 1; i < nseg; i++) line(sx[i-1]-camx, sy[i-1]-camy, sx[i]-camx, sy[i]-camy, 2, alpha(col,0.6f), alpha(col,0.2f));
+    } else if (form == 3) { /* наутилус: спираль и веер лучей */
+        float ox = PX(-12, 0), oy = PY(-12, 0);
+        for (k = -4; k <= 4; k++) ray(ox, oy, sa[0] + 3.14159f + k*0.28f + sinf(T*3 + k)*0.05f, 16*g, 42*g, 2.5f, col);
+        glow(ox, oy, 34*g, col, 0.3f*flick);
+        for (i = 0; i < 24; i++) {
+            float a = sa[0] + 2.2f + i*0.42f, r = 1.8f*expf(i*0.095f)*g;
+            diamond(ox + cosf(a)*r, oy + sinf(a)*r, a + 1.57f, 3 + i*0.33f, 2 + i*0.18f, col, 0.8f*flick);
+        }
+        diamond(PX(8,0), PY(8,0), sa[0], 11*g, 6*g, col, flick);
+        if (halo) {
+            glow(x, y, 58, col, 0.25f);
+            arc(x, y, 44 + sinf(T*10)*2, 0, TAU, alpha(col,0.8f), 2.5f);
+        }
+    } else { /* левиафан: шлейф, крупное тело, двойная корона */
+        for (i = 4; i < 32; i++) {
+            float o = sinf(i*2.3f + T*3)*(4 + i*0.4f);
+            glow(tx[i] - camx + o, ty[i] - camy + cosf(i*1.7f + T*2)*7, 3 + (i & 3), i & 1 ? col : 0xFFFFFFFF, 0.7f*(1 - i/32.0f));
+        }
+        for (i = nseg - 1; i >= 0; i--) {
+            float px = sx[i] - camx, py = sy[i] - camy, f = 1 - (float)i / (nseg + 4);
+            float w = sa[i] + 1.5708f, len = (10 + 16*f + sinf(T*5 - i*0.7f)*3)*g;
+            diamond(px, py, sa[i], 14*f*g + 4, 12*f*g + 3, col, 0.8f*flick);
+            if (i & 1) for (k = -1; k <= 1; k += 2)
+                line(px, py, px + cosf(w)*k*len - cosf(sa[i])*9, py + sinf(w)*k*len - sinf(sa[i])*9, 3, alpha(col,0.7f), alpha(col,0));
+        }
+        for (k = 0; k < 8; k++) ray(x, y, T + k*TAU/8, 17*g, 30*g, 3, 0xFFFFFFFF);
+        for (k = 0; k < 12; k++) ray(x, y, -T*0.7f + k*TAU/12, 29*g, 46*g, 2.5f, col);
+        if (pierce > 0) glow(PX(16,0), PY(16,0), 30, 0xFFFFFFFF, 0.8f);
+    }
+#undef PX
+#undef PY
+    glow(x, y, 10 + sinf(T*4)*2, 0xFFFFFFFF, 0.8f*flick);
+}
+
+static void draw_world(void) {
+    const Pal *p = &pal[layer]; int i, k;
+    blend(0); rect(0, 0, 480, 272, p->top, p->bot);
+    for (i = 0; i < 120; i++) { /* планктон с параллаксом */
+        float z = 0.2f + (i % 3) * 0.3f;
+        float x = fmodf(i*137.0f - camx*z + T*4*z + 4800, 490) - 5;
+        float y = fmodf(i*89.0f - camy*z + sinf(T + i)*6 + 2800, 280) - 4;
+        blend(1); rect(x, y, 1 + z, 1 + z, alpha(p->a, z*0.5f), alpha(p->a, z*0.5f));
+    }
+    for (i = 0; i < 2; i++) {
+        int to = layer + (i ? -1 : 1);
+        if (to < 0 || to >= NL) continue;
+        float x = portx[i] - camx, y = porty[i] - camy;
+        unsigned c = i ? RGBA(200,230,90,255) : RGBA(100,80,255,255);
+        glow(x, y, 46, c, 0.45f);
+        if (i) { arc(x, y, 20 + sinf(T*3)*2, 0, TAU, alpha(c, 0.8f), 3); arc(x, y, 27, T, 4, alpha(c, 0.4f), 1.5f); }
+        else for (k = 0; k < 4; k++) arc(x, y, 7 + k*6, -T*(3 - k*0.5f) + k, 3.6f, alpha(c, 0.8f - k*0.13f), 2);
+    }
+    for (i = 0; i < MAXE; i++) {
+        Ent *e = &E[i];
+        float x = e->x - camx, y = e->y - camy, c = cosf(e->a), s = sinf(e->a);
+        if (!e->alive || x < -130 || y < -130 || x > 610 || y > 402) continue;
+        if (e->stun > 0) arc(x, y, 13*zs(), T*6, 4, RGBA(255,255,255,130), 1);
+        float z = zs();
+        switch (e->type) {
+        case SPARK:
+            glow(x, y, 7 + sinf(e->t*4), p->b, 0.6f); glow(x, y, 2.5f, 0xFFFFFFFF, 0.8f);
+            break;
+        case BELL: {
+            float q = sinf(e->t*2.2f), r = (17 - q*3) * z;
+            glow(x, y, r*1.8f, p->a, 0.2f);
+            blend(1);
+            for (k = 0; k < 8; k++) {
+                float a = e->a - 1.7f + k*0.425f, b = a + 0.425f;
+                tri(x,y,alpha(p->a,0.05f), x+cosf(a)*r,y+sinf(a)*r,alpha(p->a,0.5f), x+cosf(b)*r,y+sinf(b)*r,alpha(p->a,0.5f));
+            }
+            for (k = 0; k < 4; k++) {
+                float o = (k - 1.5f)*8, w = sinf(e->t*4 + k)*6;
+                float mx = x - c*16 - s*(o+w), my = y - s*16 + c*(o+w);
+                line(x - s*o, y + c*o, mx, my, 1.5f, alpha(p->a,0.6f), alpha(p->a,0.3f));
+                line(mx, my, mx - c*16 + s*w, my - s*16 - c*w, 1, alpha(p->a,0.3f), alpha(p->a,0));
+            }
+            for (k = 0; k < e->cores; k++) glow(x + cosf(k*3.1f+e->t)*6, y + sinf(k*3.1f+e->t)*6, 6, p->b, 0.9f);
+        } break;
+        case POLLEN: {
+            float r = (e->angry ? 15 : 6) * z;
+            glow(x, y, r + 12, p->a, 0.3f);
+            for (k = 0; k < 8; k++) {
+                float a = e->a + k*TAU/8;
+                diamond(x + cosf(a)*r, y + sinf(a)*r, a, 8*z, 4*z, k & 1 ? p->a : p->b, 0.7f);
+            }
+            glow(x, y, 6, 0xFFFFFFFF, e->angry ? 0.3f : 0.7f);
+        } break;
+        case SPINDLE:
+            diamond(x, y, e->a, 14*z, 3*z, p->b, 0.9f); glow(x + c*7, y + s*7, 6, p->b, 0.6f);
+            line(x - c*12, y - s*12, x - c*28, y - s*28, 2, alpha(p->b,0.4f), alpha(p->b,0));
+            break;
+        case COMB: {
+            static const unsigned bow[4] = {RGBA(255,90,120,255), RGBA(255,220,90,255), RGBA(90,255,170,255), RGBA(110,150,255,255)};
+            diamond(x, y, e->a, 30*z, 8*z, p->a, 0.55f);
+            for (k = 0; k < 9; k++) {
+                float f = (k - 4)*6*z, w = (9 - abs(k - 4) + sinf(e->t*9 - k)*3)*z;
+                unsigned h = bow[(k + (int)(e->t*8)) & 3];
+                int m; for (m = -1; m <= 1; m += 2)
+                    line(x + c*f - s*m*4, y + s*f + c*m*4, x + c*(f-4) - s*m*w, y + s*(f-4) + c*m*w, 1.5f, h, alpha(h,0.3f));
+            }
+        } break;
+        case ORB:
+            glow(x, y, 8 + sinf(e->t*6)*2, p->a, e->cd > 2 ? 0.8f : e->cd*0.4f);
+            break;
+        case RAY: {
+            float open = fabsf(sinf(e->t*0.6f + i)) > 0.6f;
+            diamond(x, y, e->a, 15*z, 30*z, p->a, 0.5f);
+            diamond(x + c*4, y + s*4, e->a, 14*z, 8*z, p->a, 0.7f);
+            line(x - c*14*z, y - s*14*z, x - c*40*z + s*sinf(e->t*4)*6, y - s*40*z - c*sinf(e->t*4)*6, 2, alpha(p->a,0.6f), alpha(p->a,0));
+            if (open) { glow(x, y, 12*z, p->b, 0.9f); glow(x, y, 4, 0xFFFFFFFF, 0.9f); }
+            else glow(x, y, 5, p->b, 0.2f);
+        } break;
+        case SIPHON: {
+            float px = x, py = y, nx, ny;
+            for (k = 0; k < e->cores; k++) {
+                node(e, k, &nx, &ny); nx -= camx; ny -= camy;
+                line(px, py, nx, ny, 1.2f, alpha(p->a,0.6f), alpha(p->a,0.6f));
+                glow(nx, ny, (k ? 8 + sinf(e->t*5 - k) * 2 : 13)*z, k ? p->a : p->b, 0.75f);
+                glow(nx, ny, 3, 0xFFFFFFFF, 0.6f);
+                px = nx; py = ny;
+            }
+        } break;
+        case LANTERN:
+            glow(x, y, 55*z, p->a, e->angry ? 0.35f : 0.15f);
+            for (k = 3; k >= 0; k--) diamond(x + c*(14-k*16)*z, y + s*(14-k*16)*z, e->a, 13*z, (18 - k*3)*z, p->a, 0.55f);
+            for (k = 0; k < e->cores; k++) {
+                float nx = x + c*(14-k*16)*z, ny = y + s*(14-k*16)*z;
+                glow(nx, ny, 9 + sinf(T*5+k)*2, p->b, 0.9f); glow(nx, ny, 3, 0xFFFFFFFF, 0.8f);
+            }
+            break;
+        case URCHIN: {
+            float ph = sinf(e->t*1.3f + i)*4; ph = ph > 1 ? 1 : ph < -1 ? -1 : ph;
+            float r = (21 + 9*ph) * z;
+            glow(x, y, r, p->a, 0.2f);
+            for (k = 0; k < 14; k++) ray(x, y, k*TAU/14 + e->t*0.3f, 7*z, r*1.15f, 2, p->a);
+            glow(x, y, 11*z, p->b, r < 16*z ? 1.0f : 0.4f);
+            if (r < 16*z) glow(x, y, 5, 0xFFFFFFFF, 0.9f);
+        } break;
+        case SNAKE: {
+            float nx, ny;
+            if (e->angry == 1) line(x, y, x + c*320, y + s*320, 1.5f, alpha(p->b, 0.5f + 0.4f*sinf(T*20)), alpha(p->b, 0.2f));
+            for (k = e->cores - 1; k >= 0; k--) {
+                node(e, k, &nx, &ny); nx -= camx; ny -= camy;
+                diamond(nx, ny, e->a, 9*z, (10 - k*0.7f)*z, k ? p->a : p->b, 0.85f);
+            }
+            for (k = 0; k < 8; k++) {
+                node(e, e->cores + k, &nx, &ny);
+                glow(nx - camx, ny - camy + sinf(T*7 + k*2)*5, 4, k & 1 ? p->b : 0xFFFFFFFF, 0.8f - k*0.09f);
+            }
+            glow(x + c*5, y + s*5, 8*z, 0xFFFFFFFF, 0.7f);
+        } break;
+        case SUN: {
+            unsigned gold = RGBA(255,205,80,255);
+            float beat = 1 + sinf(e->t*2)*0.06f;
+            glow(x, y, 68*z, gold, 0.25f);
+            for (k = 0; k < 24; k++) {
+                int out = k >= 10;
+                float a = out ? -e->t*0.3f + (k-10)*TAU/14 : e->t*0.4f + k*TAU/10;
+                float r = (out ? 45 : 30)*z*beat;
+                diamond(x + cosf(a)*r, y + sinf(a)*r, a, (out ? 11 : 9)*z, 5*z, gold, out ? 0.55f : 0.8f);
+            }
+            for (k = 0; k < e->cores; k++) {
+                float a = e->t*0.5f + k*1.5708f, nx = x + cosf(a)*18*z, ny = y + sinf(a)*18*z;
+                glow(nx, ny, 11*z, p->b, 0.9f); glow(nx, ny, 4, 0xFFFFFFFF, 0.9f);
+            }
+        } break;
+        }
+    }
+    draw_hero();
+    for (i = 0; i < 24; i++) if (R[i].life > 0)
+        arc(R[i].x - camx, R[i].y - camy, R[i].r, 0, TAU, alpha(R[i].c, R[i].life*0.6f), 1.5f);
+}
+
+/* ---------- меню и цикл ---------- */
+enum { TITLE, LAYERS, SETTINGS, PLAY, PAUSE, FORMS };
+static int item(int i, int sel, float y, const char *s) {
+    unsigned c = i == sel ? 0xFFFFFFFF : RGBA(160,200,210,170);
+    if (i == sel) glow(240, y + 7, 90, pal[layer].a, 0.25f);
+    text(240, y, 2, c, s);
+    return 0;
+}
+
+int main(void) {
+    int state = TITLE, sel = 0, back = TITLE, frames = 0, fps = 60, i;
+    unsigned old = 0, last;
+    SceCtrlData pad;
+    scePowerSetClockFrequency(333, 333, 166);
+    sceKernelStartThread(sceKernelCreateThread("cb", cb_thread, 0x11, 0x1000, 0, 0), 0, 0);
+    for (i = 0; i < 1024; i++) sine[i] = (short)(sinf(i * TAU / 1024) * 32000);
+    load_game();
+    int au = sceKernelCreateThread("audio", audio_thread, 0x12, 0x4000, PSP_THREAD_ATTR_USER, 0);
+    sceKernelStartThread(au, 0, 0);
+    sceCtrlSetSamplingCycle(0);
+    sceCtrlSetSamplingMode(PSP_CTRL_MODE_ANALOG);
+
+    sceGuInit();
+    sceGuStart(GU_DIRECT, list);
+    sceGuDrawBuffer(GU_PSM_8888, (void *)0, 512);
+    sceGuDispBuffer(480, 272, (void *)0x88000, 512);
+    sceGuOffset(2048 - 240, 2048 - 136);
+    sceGuViewport(2048, 2048, 480, 272);
+    sceGuScissor(0, 0, 480, 272);
+    sceGuEnable(GU_SCISSOR_TEST);
+    sceGuDisable(GU_DEPTH_TEST);
+    sceGuEnable(GU_BLEND);
+    sceGuShadeModel(GU_SMOOTH);
+    sceGuFinish();
+    sceGuSync(0, 0);
+    sceDisplayWaitVblankStart();
+    sceGuDisplay(GU_TRUE);
+
+    srand(sceKernelGetSystemTimeLow());
+    start_layer(layer);
+    last = sceKernelGetSystemTimeLow();
+
+    while (running) {
+        sceCtrlPeekBufferPositive(&pad, 1);
+        unsigned press = pad.Buttons & ~old; old = pad.Buttons;
+        float ix = (pad.Lx - 128) / 127.0f, iy = (pad.Ly - 128) / 127.0f, m = hypotf(ix, iy);
+        if (m < 0.19f) ix = iy = 0;
+        else { float k = ((m > 1 ? 1 : m) - 0.19f) / 0.81f / m; ix *= k; iy *= k; }
+
+        int count = state == TITLE ? 5 : state == PAUSE ? 4 : state == LAYERS ? NL : 3;
+        if (state != PLAY) {
+            if (press & PSP_CTRL_UP) sel = (sel + count - 1) % count;
+            if (press & PSP_CTRL_DOWN) sel = (sel + 1) % count;
+        }
+        if (state == LAYERS) { /* крестовина по сетке */
+            if (press & PSP_CTRL_UP) sel = (sel + NL - 4) % NL; /* итого -5 */
+            if (press & PSP_CTRL_DOWN) sel = (sel + 4) % NL;    /* итого +5 */
+            if (press & PSP_CTRL_LEFT) sel = (sel + NL - 1) % NL;
+            if (press & PSP_CTRL_RIGHT) sel = (sel + 1) % NL;
+        }
+        int ok = press & PSP_CTRL_CROSS, no = press & PSP_CTRL_CIRCLE, go = 0;
+        if (state == TITLE) {
+            if ((press & PSP_CTRL_START) || (ok && sel == 0)) go = 1;
+            else if (ok && sel == 1) { state = LAYERS; sel = layer; }
+            else if (ok && sel == 2) state = FORMS;
+            else if (ok && sel == 3) { back = TITLE; state = SETTINGS; sel = 0; }
+            else if (ok) running = 0;
+        } else if (state == FORMS) {
+            int d = press & PSP_CTRL_RIGHT ? 1 : press & PSP_CTRL_LEFT ? 4 : 0;
+            if (d) do form = (form + d) % 5; while (!(form_mask & (1u << form)));
+            if (ok || no) { save_game(); state = TITLE; sel = 2; }
+        } else if (state == LAYERS) {
+            if (ok) { start_layer(sel); save_game(); go = 1; }
+            else if (no) { state = TITLE; sel = 1; }
+        } else if (state == SETTINGS) {
+            int d = (press & PSP_CTRL_RIGHT) || ok ? 1 : (press & PSP_CTRL_LEFT) ? -1 : 0;
+            if (d && sel == 0) snd_vol = (snd_vol + d*10 + 110) % 110;
+            if (d && sel == 1) glow_set = (glow_set + d*10 + 110) % 110;
+            if (d && sel == 2) show_fps = !show_fps;
+            if (no) { save_game(); state = back; sel = back == TITLE ? 3 : 2; }
+        } else if (state == PLAY) {
+            if (press & PSP_CTRL_START) { state = PAUSE; sel = 0; }
+            else update(ix, iy, pad.Buttons & PSP_CTRL_CROSS, 0);
+        } else {
+            if ((press & PSP_CTRL_START) || no || (ok && sel == 0)) go = 1;
+            else if (ok && sel == 1) { points = entry_points; start_layer(layer); save_game(); go = 1; }
+            else if (ok && sel == 2) { back = PAUSE; state = SETTINGS; sel = 0; }
+            else if (ok) { state = TITLE; sel = 0; }
+        }
+        if (go) { state = PLAY; hold = 99; }
+        /* живой фон меню: Люминофор плывёт сам */
+        if (state == TITLE || state == LAYERS || state == FORMS || (state == SETTINGS && back == TITLE))
+            update(cosf(T*0.5f)*0.5f, sinf(T*0.8f)*0.5f, 0, 1);
+
+        sceGuStart(GU_DIRECT, list);
+        additive = -1; blend(0);
+        draw_world();
+        if (state == PLAY) {
+            char num[16];
+            sprintf(num, "%d/%d", layer + 1, NL);
+            blend(0); text(450, 256, 1.5f, RGBA(220,240,255,90), num);
+            if (hold > 0 || energy < 0.99f)
+                arc(sx[0]-camx, sy[0]-camy, 18 + form*7, -1.5708f, TAU*energy, alpha(pal[layer].a, 0.6f), 1.5f);
+        } else {
+            static const char *tm[5] = {"ИГРАТЬ","СЛОИ","ФОРМЫ","НАСТРОЙКИ","ВЫХОД"};
+            static const char *pm[4] = {"ПРОДОЛЖИТЬ","ПЕРЕЗАПУСТИТЬ СЛОЙ","НАСТРОЙКИ","В ГЛАВНОЕ МЕНЮ"};
+            blend(0); if (state != FORMS) rect(0, 0, 480, 272, RGBA(0,5,15,110), RGBA(0,0,8,160));
+            if (state == TITLE) {
+                glow(240, 62, 150, pal[layer].a, 0.3f);
+                blend(1);
+                text(238, 48, 5, alpha(pal[layer].a, 0.35f), "LUMEN DRIFT");
+                text(242, 52, 5, alpha(pal[layer].b, 0.35f), "LUMEN DRIFT");
+                text(240, 50, 5, 0xFFFFFFFF, "LUMEN DRIFT");
+                for (i = 0; i < 5; i++) item(i, sel, 108 + i*29, tm[i]);
+            } else if (state == FORMS) {
+                char b[16];
+                text(240, 18, 3, 0xFFFFFFFF, "ФОРМЫ");
+                text(240, 222, 2, 0xFFFFFFFF, form_name[form]);
+                sprintf(b, "<  %d/5  >", form + 1); text(240, 244, 2, pal[layer].a, b);
+                for (i = 0; i < 5; i++) glow(200 + i*20, 52, 8, form_mask & (1u << i) ? pal[layer].b : RGBA(70,70,80,255), i == form ? 1.0f : 0.5f);
+            } else if (state == PAUSE) {
+                text(240, 45, 3, 0xFFFFFFFF, "ПАУЗА");
+                for (i = 0; i < 4; i++) item(i, sel, 110 + i*30, pm[i]);
+            } else if (state == LAYERS) {
+                text(240, 18, 3, 0xFFFFFFFF, "СЛОИ");
+                for (i = 0; i < NL; i++) {
+                    char b[8];
+                    float x = 19 + (i % 5) * 90, y = 54 + (i / 5) * 68;
+                    blend(0);
+                    if (i == sel) rect(x-3, y-3, 88, 64, 0xFFFFFFFF, 0xFFFFFFFF);
+                    rect(x, y, 82, 58, pal[i].top, pal[i].bot);
+                    rect(x+22, y+40, 16, 10, pal[i].a, pal[i].a);
+                    rect(x+44, y+40, 16, 10, pal[i].b, pal[i].b);
+                    sprintf(b, "%d", i + 1);
+                    text(x+41, y+12, 3, 0xFFFFFFFF, b);
+                    if (i <= max_layer) glow(x+73, y+9, 8, pal[i].b, 0.9f);
+                }
+            } else {
+                char b[40];
+                text(240, 45, 3, 0xFFFFFFFF, "НАСТРОЙКИ");
+                sprintf(b, "ГРОМКОСТЬ < %d%% >", snd_vol); item(0, sel, 115, b);
+                sprintf(b, "СВЕЧЕНИЕ < %d%% >", glow_set); item(1, sel, 150, b);
+                sprintf(b, "СЧЁТЧИК FPS: %s", show_fps ? "ДА" : "НЕТ"); item(2, sel, 185, b);
+            }
+        }
+        if (fade > 0) { blend(0); rect(0, 0, 480, 272, alpha(pal[layer].bot, fade), alpha(pal[layer].bot, fade)); fade -= 0.025f; }
+        frames++;
+        if (sceKernelGetSystemTimeLow() - last >= 1000000) { fps = frames; frames = 0; last += 1000000; }
+        if (show_fps) { char b[16]; sprintf(b, "FPS: %d", fps); blend(0); text(36, 6, 1, 0xFFFFFFFF, b); }
+        flush();
+        sceGuFinish();
+        sceGuSync(0, 0);
+        sceDisplayWaitVblankStart();
+        sceGuSwapBuffers();
+    }
+    save_game();
+    sceKernelWaitThreadEnd(au, NULL);
+    sceGuTerm();
+    sceKernelExitGame();
+    return 0;
+}
